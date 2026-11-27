@@ -1,0 +1,134 @@
+import { BACKUP_VERSION, parseBackup } from './backup-format';
+
+function validFile() {
+  return {
+    app: 'arsip-jaminan',
+    version: BACKUP_VERSION,
+    exportedAt: '2026-01-02T03:04:05.000Z',
+    counts: { cif: 1, loans: 1, jaminan: 1, slots: 1 },
+    cif: [{ cif: 'C1', nama: 'Budi', createdAt: '2026-01-01T00:00:00.000Z' }],
+    loans: [
+      {
+        id: 7,
+        cif: 'C1',
+        numberLoan: 'L-1',
+        namaKreditur: 'Budi',
+        tanggalPerjanjianKredit: '2026-01-01T00:00:00.000Z',
+        nomorPerjanjianKredit: 'P-1',
+        plafon: 1_000_000,
+        status: 'AKTIF',
+        slotKode: 'A-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    jaminan: [
+      {
+        id: 3,
+        loanId: 7,
+        jenis: 'SK 100',
+        nama: 'SK Budi',
+        nomor: 'S-1',
+        tanggalSk: '2026-01-01T00:00:00.000Z',
+        jenisBerkas: 'ASLI',
+      },
+    ],
+    slots: [
+      {
+        kode: 'A-1',
+        laci: 'A',
+        rak: 1,
+        status: 'TERISI',
+        loanId: 7,
+        cif: 'C1',
+        occupiedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+  };
+}
+
+describe('parseBackup', () => {
+  it('menerima backup yang valid dan mengembalikan tanggal sebagai Date', () => {
+    const data = parseBackup(JSON.stringify(validFile()));
+
+    expect(data.loans.length).toBe(1);
+    expect(data.loans[0].createdAt).toBeInstanceOf(Date);
+    expect(data.slots[0].occupiedAt).toBeInstanceOf(Date);
+    expect(data.counts).toEqual({ cif: 1, loans: 1, jaminan: 1, slots: 1 });
+  });
+
+  it('menghitung ulang counts dari isi file, bukan dari header', () => {
+    const file = validFile();
+    file.counts = { cif: 99, loans: 99, jaminan: 99, slots: 99 };
+
+    expect(parseBackup(JSON.stringify(file)).counts).toEqual({
+      cif: 1,
+      loans: 1,
+      jaminan: 1,
+      slots: 1,
+    });
+  });
+
+  it('menolak JSON yang rusak', () => {
+    expect(() => parseBackup('{bukan json')).toThrowError(/bukan JSON yang valid/);
+  });
+
+  it('menolak file yang bukan backup Arsip Jaminan', () => {
+    const file = { ...validFile(), app: 'aplikasi-lain' };
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/bukan backup/);
+  });
+
+  it('menolak versi backup yang tidak didukung', () => {
+    const file = { ...validFile(), version: 99 };
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/Versi backup 99/);
+  });
+
+  it('menolak file yang kehilangan salah satu bagian', () => {
+    const { slots: _slots, ...tanpaSlots } = validFile();
+
+    expect(() => parseBackup(JSON.stringify(tanpaSlots))).toThrowError(
+      /"slots" harus berupa daftar/,
+    );
+  });
+
+  it('menolak slot dengan kode ganda', () => {
+    const file = validFile();
+    file.slots.push({ ...file.slots[0] });
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/muncul lebih dari sekali/);
+  });
+
+  it('menolak jaminan yang menunjuk pinjaman tidak ada', () => {
+    const file = validFile();
+    file.jaminan[0].loanId = 999;
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/tidak ada di file/);
+  });
+
+  it('menolak pinjaman yang menunjuk slot tidak ada', () => {
+    const file = validFile();
+    file.loans[0].slotKode = 'Z-9';
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/slot "Z-9" yang tidak ada/);
+  });
+
+  it('menolak status pinjaman di luar AKTIF dan LUNAS', () => {
+    const file = validFile();
+    file.loans[0].status = 'BATAL';
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(
+      /harus salah satu dari AKTIF, LUNAS/,
+    );
+  });
+
+  it('dapat dibaca ulang setelah disimpan sebagai JSON (round-trip)', () => {
+    const pertama = parseBackup(JSON.stringify(validFile()));
+    const kedua = parseBackup(JSON.stringify(pertama));
+
+    expect(kedua.counts).toEqual(pertama.counts);
+    expect(kedua.loans[0].createdAt).toBeInstanceOf(Date);
+    expect(kedua.loans[0].createdAt.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+    expect(kedua.slots[0].occupiedAt?.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+  });
+});

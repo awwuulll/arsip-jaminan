@@ -1,0 +1,7 @@
+node_modules
+dist
+.angular
+out-tsc
+coverage
+.cleanup-backup
+package-lock.json

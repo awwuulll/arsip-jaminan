@@ -1,0 +1,97 @@
+import { Injectable } from '@angular/core';
+import { db } from '../db/app.db';
+import { BACKUP_APP, BACKUP_VERSION, BackupCounts, BackupData, parseBackup } from './backup-format';
+
+const LAST_BACKUP_KEY = 'arsip-jaminan:last-backup-at';
+
+@Injectable({ providedIn: 'root' })
+export class BackupService {
+  /** Jumlah record per tabel, dipakai untuk ringkasan di halaman backup. */
+  async summary(): Promise<BackupCounts> {
+    return {
+      cif: await db.cif.count(),
+      loans: await db.loans.count(),
+      jaminan: await db.jaminan.count(),
+      slots: await db.slots.count(),
+    };
+  }
+
+  /** Seluruh isi database dalam bentuk objek siap disimpan sebagai JSON. */
+  async snapshot(): Promise<BackupData> {
+    return {
+      app: BACKUP_APP,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      counts: await this.summary(),
+      cif: await db.cif.toArray(),
+      loans: await db.loans.toArray(),
+      jaminan: await db.jaminan.toArray(),
+      slots: await db.slots.toArray(),
+    };
+  }
+
+  /** Unduh seluruh data sebagai file JSON dan catat waktu backup terakhir. */
+  async downloadBackup(prefix = 'arsip-jaminan'): Promise<BackupCounts> {
+    const data = await this.snapshot();
+    this.download(data, prefix);
+    this.rememberLastBackup(data.exportedAt);
+    return data.counts;
+  }
+
+  /** Salinan data yang sekarang, diunduh otomatis sebelum impor menimpa database. */
+  async downloadSafetyCopy(): Promise<void> {
+    this.download(await this.snapshot(), 'arsip-jaminan-sebelum-restore');
+  }
+
+  /** Baca sekaligus validasi file backup sebelum ada data yang dihapus. */
+  async readFile(file: File): Promise<BackupData> {
+    return parseBackup(await file.text());
+  }
+
+  /** Ganti seluruh isi database dengan data backup yang sudah lolos validasi. */
+  async applyImport(data: BackupData): Promise<BackupCounts> {
+    await db.transaction('rw', db.cif, db.loans, db.jaminan, db.slots, async () => {
+      await Promise.all([db.cif.clear(), db.loans.clear(), db.jaminan.clear(), db.slots.clear()]);
+      await db.cif.bulkAdd(data.cif);
+      await db.loans.bulkAdd(data.loans);
+      await db.jaminan.bulkAdd(data.jaminan);
+      await db.slots.bulkAdd(data.slots);
+    });
+    return data.counts;
+  }
+
+  /** Waktu backup terakhir yang tercatat di browser ini, atau null. */
+  lastBackupAt(): string | null {
+    try {
+      return localStorage.getItem(LAST_BACKUP_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  private rememberLastBackup(iso: string): void {
+    try {
+      localStorage.setItem(LAST_BACKUP_KEY, iso);
+    } catch {
+      // Mode privat: gagal menyimpan penanda bukan alasan menggagalkan backup.
+    }
+  }
+
+  private download(data: BackupData, prefix: string): void {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${prefix}-${this.stamp(new Date())}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private stamp(date: Date): string {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return (
+      `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+      `-${pad(date.getHours())}${pad(date.getMinutes())}`
+    );
+  }
+}

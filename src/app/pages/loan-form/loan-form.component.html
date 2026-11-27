@@ -1,0 +1,111 @@
+<form [formGroup]="form" (ngSubmit)="submit()" class="form-container">
+  <h2>Input Berkas Jaminan</h2>
+
+  <h3>Data CIF</h3>
+  <div class="row">
+    <mat-form-field
+      ><mat-label>CIF</mat-label>
+      <input matInput formControlName="cif" aria-label="Nomor CIF" />
+    </mat-form-field>
+    <mat-form-field
+      ><mat-label>Nama Customer (isi jika CIF baru)</mat-label>
+      <input matInput formControlName="namaCustomer" aria-label="nama Customer" />
+    </mat-form-field>
+  </div>
+
+  <h3>Data Pinjaman</h3>
+  <div class="row">
+    <mat-form-field
+      ><mat-label>Nomor Pinjaman</mat-label>
+      <input matInput formControlName="numberLoan" aria-label="Nomor Pinjaman" />
+    </mat-form-field>
+    <mat-form-field
+      ><mat-label>Nama Kreditur</mat-label>
+      <input matInput formControlName="namaKreditur" aria-label="Nama Kreditur" />
+    </mat-form-field>
+  </div>
+  <div class="row">
+    <mat-form-field
+      ><mat-label>Tanggal Perjanjian</mat-label>
+      <input
+        matInput
+        [matDatepicker]="dp1"
+        formControlName="tanggalPerjanjianKredit"
+        aria-label="Tanggal Perjanjian"
+      />
+      <mat-datepicker-toggle matIconSuffix [for]="dp1" />
+      <mat-datepicker #dp1 />
+    </mat-form-field>
+    <mat-form-field
+      ><mat-label>Nomor Perjanjian</mat-label>
+      <input matInput formControlName="nomorPerjanjianKredit" aria-label="Nomor Perjanjian" />
+    </mat-form-field>
+  </div>
+  <div class="row">
+    <mat-form-field
+      ><mat-label>Plafon (Rp)</mat-label>
+      <input matInput type="number" formControlName="plafon" aria-label="Plafon (Rp)" />
+    </mat-form-field>
+    <mat-form-field
+      ><mat-label>Slot Penyimpanan</mat-label>
+      <mat-select formControlName="slotKode">
+        @for (s of availableSlots(); track s.kode) {
+          <mat-option [value]="s.kode">{{ s.kode }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+  </div>
+
+  <h3>Jaminan</h3>
+  <div formArrayName="jaminan">
+    @for (ctrl of jaminanArray.controls; track $index) {
+      <div class="row" [formGroupName]="$index">
+        <mat-form-field
+          ><mat-label>Jenis</mat-label>
+          <mat-select formControlName="jenis">
+            @for (j of jenisJaminanList; track j) {
+              <mat-option [value]="j">{{ j }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+        <mat-form-field
+          ><mat-label>Nama</mat-label>
+          <input matInput formControlName="nama" aria-label="Nama" />
+        </mat-form-field>
+        <mat-form-field
+          ><mat-label>Nomor</mat-label>
+          <input matInput formControlName="nomor" aria-label="Nomor" />
+        </mat-form-field>
+        <mat-form-field
+          ><mat-label>Tanggal SK</mat-label>
+          <input
+            matInput
+            [matDatepicker]="dpJ"
+            formControlName="tanggalSk"
+            aria-label="Tanggal SK"
+          />
+          <mat-datepicker-toggle matIconSuffix [for]="dpJ" />
+          <mat-datepicker #dpJ />
+        </mat-form-field>
+        <mat-form-field
+          ><mat-label>Asli/Copy</mat-label>
+          <mat-select formControlName="jenisBerkas">
+            @for (b of jenisBerkasList; track b) {
+              <mat-option [value]="b">{{ b }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+        <button type="button" mat-icon-button color="warn" (click)="removeJaminan($index)">
+          <mat-icon>delete</mat-icon>
+        </button>
+      </div>
+    }
+  </div>
+  <button type="button" mat-stroked-button (click)="addJaminan()">
+    <mat-icon>add</mat-icon> Tambah Jaminan
+  </button>
+
+  <div style="margin-top: 24px">
+    <button mat-raised-button color="primary" type="submit">Simpan Berkas</button>
+  </div>
+</form>
