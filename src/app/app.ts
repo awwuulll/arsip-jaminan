@@ -1,59 +1,88 @@
-import { Component } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { MatSidenavModule } from '@angular/material/sidenav';
-import { MatListModule } from '@angular/material/list';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
+import { MatIconButton } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatListModule } from '@angular/material/list';
+import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatToolbarModule } from '@angular/material/toolbar';
+
+interface NavItem {
+  link: string;
+  icon: string;
+  label: string;
+}
 
 @Component({
   selector: 'app-root',
   imports: [
     RouterOutlet,
     RouterLink,
-    RouterLinkActive,
+    MatIconButton,
     MatSidenavModule,
     MatListModule,
     MatIconModule,
     MatToolbarModule,
   ],
-  template: `
-    <mat-toolbar color="primary">📁 Arsip Jaminan</mat-toolbar>
-    <mat-sidenav-container style="height: calc(100vh - 64px)">
-      <mat-sidenav mode="side" opened style="width: 220px">
-        <mat-nav-list>
-          <a mat-list-item routerLink="/dashboard" routerLinkActive="active">
-            <mat-icon matListItemIcon>dashboard</mat-icon>
-            <span matListItemTitle>Dashboard</span>
-          </a>
-          <a mat-list-item routerLink="/loans" routerLinkActive="active">
-            <mat-icon matListItemIcon>description</mat-icon>
-            <span matListItemTitle>Daftar Pinjaman</span>
-          </a>
-          <a mat-list-item routerLink="/loans/new" routerLinkActive="active">
-            <mat-icon matListItemIcon>add_box</mat-icon>
-            <span matListItemTitle>Input Berkas</span>
-          </a>
-          <a mat-list-item routerLink="/slots" routerLinkActive="active">
-            <mat-icon matListItemIcon>inventory_2</mat-icon>
-            <span matListItemTitle>Lokasi Penyimpanan</span>
-          </a>
-          <a mat-list-item routerLink="/backup" routerLinkActive="active">
-            <mat-icon matListItemIcon>backup</mat-icon>
-            <span matListItemTitle>Backup &amp; Restore</span>
-          </a>
-        </mat-nav-list>
-      </mat-sidenav>
-      <mat-sidenav-content style="padding: 24px">
-        <router-outlet />
-      </mat-sidenav-content>
-    </mat-sidenav-container>
-  `,
-  styles: [
-    `
-      .active {
-        background: rgba(63, 81, 181, 0.12);
-      }
-    `,
-  ],
+  templateUrl: './app.html',
+  styleUrl: './app.css',
 })
-export class App {}
+export class AppComponent {
+  private router = inject(Router);
+  private breakpointObserver = inject(BreakpointObserver);
+  private destroyRef = inject(DestroyRef);
+
+  currentUrl = signal(this.router.url);
+  isMobile = signal(false);
+  sidenavOpened = signal(true);
+
+  readonly navItems: NavItem[] = [
+    { link: '/dashboard', icon: 'dashboard', label: 'Dashboard' },
+    { link: '/loans', icon: 'description', label: 'Daftar Pinjaman' },
+    { link: '/loans/new', icon: 'add_box', label: 'Input Berkas' },
+    { link: '/slots', icon: 'inventory_2', label: 'Lokasi Penyimpanan' },
+    { link: '/backup', icon: 'backup', label: 'Backup & Restore' },
+  ];
+
+  constructor() {
+    this.breakpointObserver
+      .observe('(max-width: 959.98px)')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((state) => {
+        this.isMobile.set(state.matches);
+        this.sidenavOpened.set(!state.matches);
+      });
+
+    this.router.events
+      .pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((event) => {
+        this.currentUrl.set(event.urlAfterRedirects);
+        if (this.isMobile()) {
+          this.sidenavOpened.set(false);
+        }
+      });
+  }
+
+  toggleSidenav(): void {
+    this.sidenavOpened.update((open) => !open);
+  }
+
+  onNavClick(): void {
+    if (this.isMobile()) {
+      this.sidenavOpened.set(false);
+    }
+  }
+
+  isNavActive(item: NavItem): boolean {
+    const path = this.currentUrl().split('?')[0].split('#')[0];
+    if (item.link === '/loans') {
+      return path === '/loans' || (path.startsWith('/loans/') && path !== '/loans/new');
+    }
+    return path === item.link || path.startsWith(`${item.link}/`);
+  }
+}

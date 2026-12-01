@@ -1,123 +1,197 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
 import { BackupCounts } from '../../services/backup-format';
 import { BackupService } from '../../services/backup.service';
 import { errorMessage } from '../../utils/error-message';
 
 @Component({
   selector: 'app-backup',
-  imports: [MatButtonModule, MatIconModule, MatSnackBarModule],
+  imports: [
+    MatButtonModule,
+    MatDialogModule,
+    MatIconModule,
+    MatProgressBarModule,
+    MatSnackBarModule,
+  ],
   template: `
-    <h2>Backup &amp; Restore</h2>
+    <div class="page-shell">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Backup &amp; Restore</h1>
+          <p class="page-subtitle">
+            Ekspor seluruh arsip ke file JSON atau pulihkan database dari salinan cadangan.
+          </p>
+        </div>
+      </div>
 
-    <div class="notice">
-      <strong>Penting:</strong> seluruh data arsip hanya tersimpan di browser ini (IndexedDB).
-      Menghapus data situs, memakai mode privat, atau berganti browser akan menghilangkan arsip.
-      Unduh backup secara berkala.
+      <div class="m3-callout">
+        <div class="m3-callout-body">
+          <mat-icon>info</mat-icon>
+          <span>
+            <strong>Penting:</strong> seluruh data arsip hanya tersimpan di browser ini (IndexedDB).
+            Menghapus data situs, memakai mode privat, atau berganti browser akan menghilangkan
+            arsip. Unduh backup secara berkala.
+          </span>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card">
+          <h4>CIF</h4>
+          <p class="tabular-nums">{{ counts()?.cif ?? 0 }}</p>
+        </div>
+        <div class="card">
+          <h4>Pinjaman</h4>
+          <p class="tabular-nums">{{ counts()?.loans ?? 0 }}</p>
+        </div>
+        <div class="card">
+          <h4>Jaminan</h4>
+          <p class="tabular-nums">{{ counts()?.jaminan ?? 0 }}</p>
+        </div>
+        <div class="card">
+          <h4>Slot</h4>
+          <p class="tabular-nums">{{ counts()?.slots ?? 0 }}</p>
+        </div>
+      </div>
+
+      @if (busy()) {
+        <mat-progress-bar mode="indeterminate" class="busy-bar" />
+      }
+
+      <div class="action-grid">
+        <section class="m3-card-elevated panel-card">
+          <div class="panel-icon">
+            <mat-icon>download</mat-icon>
+          </div>
+          <h2 class="section-title">Unduh backup</h2>
+          <p class="panel-desc">
+            Seluruh CIF, pinjaman, jaminan, dan slot disimpan ke satu file JSON yang tervalidasi.
+          </p>
+          <div class="panel-actions">
+            <button matButton="filled" type="button" (click)="unduh()" [disabled]="busy()">
+              <mat-icon>download</mat-icon> Unduh backup
+            </button>
+          </div>
+          <p class="muted">Backup terakhir: {{ lastBackupLabel() }}</p>
+        </section>
+
+        <section class="m3-card-elevated panel-card">
+          <div class="panel-icon warn">
+            <mat-icon>upload</mat-icon>
+          </div>
+          <h2 class="section-title">Pulihkan dari file</h2>
+          <p class="panel-desc">
+            Data yang ada sekarang akan <strong>diganti seluruhnya</strong> oleh isi file backup.
+            Sebelum menimpa, data lama otomatis diunduh sebagai salinan pengaman.
+          </p>
+          <input
+            #fileInput
+            type="file"
+            accept=".json,application/json"
+            hidden
+            (change)="onFile($event)"
+          />
+          <div class="panel-actions">
+            <button
+              matButton="outlined"
+              class="warn-outline"
+              type="button"
+              (click)="fileInput.click()"
+              [disabled]="busy()"
+            >
+              <mat-icon>upload</mat-icon> Pilih file backup…
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
-
-    <div class="cards">
-      <div class="card">
-        <h4>CIF</h4>
-        <p>{{ counts()?.cif ?? 0 }}</p>
-      </div>
-      <div class="card">
-        <h4>Pinjaman</h4>
-        <p>{{ counts()?.loans ?? 0 }}</p>
-      </div>
-      <div class="card">
-        <h4>Jaminan</h4>
-        <p>{{ counts()?.jaminan ?? 0 }}</p>
-      </div>
-      <div class="card">
-        <h4>Slot</h4>
-        <p>{{ counts()?.slots ?? 0 }}</p>
-      </div>
-    </div>
-
-    <section class="panel">
-      <h3>Unduh backup</h3>
-      <p>Seluruh CIF, pinjaman, jaminan, dan slot disimpan ke satu file JSON.</p>
-      <button mat-raised-button color="primary" (click)="unduh()" [disabled]="busy()">
-        <mat-icon>download</mat-icon> Unduh backup
-      </button>
-      <p class="muted">Backup terakhir: {{ lastBackupLabel() }}</p>
-    </section>
-
-    <section class="panel">
-      <h3>Pulihkan dari file</h3>
-      <p>
-        Data yang ada sekarang akan <strong>diganti seluruhnya</strong> oleh isi file backup.
-        Sebelum itu, data lama otomatis diunduh sebagai salinan pengaman.
-      </p>
-      <input
-        #fileInput
-        type="file"
-        accept=".json,application/json"
-        hidden
-        (change)="onFile($event)"
-      />
-      <button mat-stroked-button color="warn" (click)="fileInput.click()" [disabled]="busy()">
-        <mat-icon>upload</mat-icon> Pilih file backup…
-      </button>
-    </section>
   `,
   styles: [
     `
-      .notice {
-        background: var(--mat-sys-tertiary-container);
-        color: var(--mat-sys-on-tertiary-container);
-        border: 1px solid var(--mat-sys-outline-variant);
-        border-radius: 8px;
-        padding: 12px 16px;
-        margin-bottom: 20px;
-        line-height: 1.5;
-      }
       .cards {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
         gap: 16px;
         margin-bottom: 24px;
       }
       .card {
-        background: var(--mat-sys-surface-container);
+        background: var(--mat-sys-surface-container-low);
         color: var(--mat-sys-on-surface);
-        border-radius: 12px;
-        padding: 20px;
-        box-shadow: var(--mat-sys-level1);
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 16px;
+        padding: 18px 20px;
       }
       .card h4 {
         margin: 0 0 8px;
+        font: var(--mat-sys-label-large);
         color: var(--mat-sys-on-surface-variant);
-        font-weight: 500;
       }
       .card p {
         margin: 0;
-        font-size: 32px;
+        font: var(--mat-sys-headline-medium);
         font-weight: 700;
         color: var(--mat-sys-primary);
       }
-      .panel {
-        margin-bottom: 28px;
+      .busy-bar {
+        margin-bottom: 16px;
       }
-      .panel h3 {
-        margin-bottom: 4px;
+      .action-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 20px;
       }
-      .panel p {
-        max-width: 640px;
+      .panel-card {
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .panel-card .section-title {
+        margin: 0;
+      }
+      .panel-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--mat-sys-primary-container);
+        color: var(--mat-sys-on-primary-container);
+      }
+      .panel-icon.warn {
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+      }
+      .panel-desc {
+        margin: 0;
+        color: var(--mat-sys-on-surface-variant);
         line-height: 1.5;
       }
+      .panel-actions {
+        margin-top: 4px;
+      }
+      .warn-outline {
+        --mat-button-outlined-label-text-color: var(--mat-sys-error);
+        --mat-button-outlined-outline-color: var(--mat-sys-error);
+      }
       .muted {
+        margin: 4px 0 0;
         color: var(--mat-sys-on-surface-variant);
-        font-size: 13px;
+        font: var(--mat-sys-body-small);
       }
     `,
   ],
 })
 export class BackupComponent implements OnInit {
   private backupSvc = inject(BackupService);
+  private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
   private formatter = new Intl.DateTimeFormat('id-ID', {
     dateStyle: 'medium',
@@ -129,7 +203,13 @@ export class BackupComponent implements OnInit {
   busy = signal(false);
 
   async ngOnInit(): Promise<void> {
-    this.counts.set(await this.backupSvc.summary());
+    try {
+      this.counts.set(await this.backupSvc.summary());
+    } catch (error: unknown) {
+      this.snack.open(errorMessage(error, 'Gagal membaca ringkasan database.'), 'OK', {
+        duration: 5000,
+      });
+    }
     this.syncLastBackup();
   }
 
@@ -159,11 +239,25 @@ export class BackupComponent implements OnInit {
     try {
       const data = await this.backupSvc.readFile(file);
       const counts = data.counts;
-      const confirmed = confirm(
-        `Ganti seluruh data dengan isi "${file.name}"?\n\n` +
-          `CIF: ${counts.cif}\nPinjaman: ${counts.loans}\n` +
-          `Jaminan: ${counts.jaminan}\nSlot: ${counts.slots}\n\n` +
-          'Data yang sekarang akan diunduh dulu sebagai salinan pengaman.',
+      const confirmed = await firstValueFrom(
+        this.dialog
+          .open(ConfirmDialogComponent, {
+            width: '440px',
+            data: {
+              title: 'Pulihkan Data dari Backup',
+              message: `Seluruh data saat ini akan diganti dengan isi file "${file.name}". Data lama akan otomatis diunduh dulu sebagai salinan pengaman.`,
+              details: [
+                `CIF: ${counts.cif}`,
+                `Pinjaman: ${counts.loans}`,
+                `Jaminan: ${counts.jaminan}`,
+                `Slot: ${counts.slots}`,
+              ],
+              confirmLabel: 'Ya, Pulihkan Data',
+              tone: 'warn' as const,
+              icon: 'warning',
+            },
+          })
+          .afterClosed(),
       );
       if (!confirmed) return;
 

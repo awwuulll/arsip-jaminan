@@ -122,6 +122,47 @@ describe('parseBackup', () => {
     );
   });
 
+  it('menolak file yang kehilangan header app', () => {
+    const { app: _app, ...tanpaApp } = validFile();
+
+    expect(() => parseBackup(JSON.stringify(tanpaApp))).toThrowError(/bukan backup/);
+  });
+
+  it('menolak nomor pinjaman ganda', () => {
+    const file = validFile();
+    file.loans.push({
+      ...file.loans[0],
+      id: 8,
+      slotKode: undefined as unknown as string,
+      status: 'LUNAS',
+    });
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/muncul lebih dari sekali/);
+  });
+
+  it('menolak inkonsistensi antara slot TERISI dan pinjaman LUNAS', () => {
+    const file = validFile();
+    file.loans[0].status = 'LUNAS';
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/tidak sinkron/);
+  });
+
+  it('menolak slot KOSONG yang masih menyimpan loanId', () => {
+    const file = validFile();
+    file.loans[0].status = 'LUNAS';
+    file.slots[0].status = 'KOSONG';
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/masih menunjuk pinjaman/);
+  });
+
+  it('menolak pinjaman AKTIF yang menunjuk slot KOSONG', () => {
+    const file = validFile();
+    file.slots[0].status = 'KOSONG';
+    delete (file.slots[0] as { loanId?: number }).loanId;
+
+    expect(() => parseBackup(JSON.stringify(file))).toThrowError(/tidak sinkron/);
+  });
+
   it('dapat dibaca ulang setelah disimpan sebagai JSON (round-trip)', () => {
     const pertama = parseBackup(JSON.stringify(validFile()));
     const kedua = parseBackup(JSON.stringify(pertama));

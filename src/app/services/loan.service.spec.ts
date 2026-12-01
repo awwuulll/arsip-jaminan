@@ -54,15 +54,37 @@ describe('LoanService.createLoan', () => {
     expect(slot?.status).toBe('TERISI');
     expect(slot?.loanId).toBe(id);
     expect(slot?.cif).toBe('C1');
+
+    const cif = await db.cif.get('C1');
+    expect(cif?.nama).toBe('C1');
   });
 
-  it('menolak nomor pinjaman ganda tanpa mengubah slot', async () => {
+  it('menyimpan namaCustomer untuk CIF baru dan mempertahankan CIF yang sudah ada', async () => {
+    const id1 = await svc.createLoan(payload({ namaCustomer: 'Andi Wijaya' }));
+    expect(id1).toBeGreaterThan(0);
+    expect((await db.cif.get('C1'))?.nama).toBe('Andi Wijaya');
+
+    const id2 = await svc.createLoan(
+      payload({
+        numberLoan: 'L-2',
+        slotKode: 'A-2',
+        namaCustomer: 'Nama Diabaikan',
+      }),
+    );
+    expect(id2).toBeGreaterThan(id1);
+    expect((await db.cif.get('C1'))?.nama).toBe('Andi Wijaya');
+  });
+
+  it('menolak nomor pinjaman ganda tanpa mengubah slot atau meninggalkan CIF yatim', async () => {
     await svc.createLoan(payload());
 
-    await expect(svc.createLoan(payload({ slotKode: 'A-2' }))).rejects.toThrow(/sudah ada/);
+    await expect(svc.createLoan(payload({ cif: 'C-BARU', slotKode: 'A-2' }))).rejects.toThrow(
+      /sudah ada/,
+    );
 
     expect(await db.loans.count()).toBe(1);
     expect((await db.slots.get('A-2'))?.status).toBe('KOSONG');
+    expect(await db.cif.get('C-BARU')).toBeUndefined();
   });
 
   it('menolak slot yang sudah terpakai', async () => {
@@ -80,6 +102,15 @@ describe('LoanService.createLoan', () => {
 
     expect(await db.loans.count()).toBe(0);
     expect(await db.jaminan.count()).toBe(0);
+    expect(await db.cif.count()).toBe(0);
+  });
+
+  it('menolak input kosong/spasi atau plafon tidak valid', async () => {
+    await expect(svc.createLoan(payload({ numberLoan: '   ' }))).rejects.toThrow(/wajib diisi/);
+    await expect(svc.createLoan(payload({ plafon: 0 }))).rejects.toThrow(/lebih dari 0/);
+    await expect(svc.createLoan(payload({ jaminan: [] }))).rejects.toThrow(/Minimal satu jaminan/);
+    expect(await db.loans.count()).toBe(0);
+    expect(await db.cif.count()).toBe(0);
   });
 });
 
@@ -97,6 +128,22 @@ describe('LoanService.markLunas', () => {
     expect(slot?.status).toBe('KOSONG');
     expect(slot?.loanId).toBeUndefined();
     expect(slot?.occupiedAt).toBeUndefined();
+  });
+
+  it('menolak jika pinjaman sudah LUNAS dan tidak mengganggu slot yang dipakai pinjaman lain', async () => {
+    const firstId = await svc.createLoan(payload({ numberLoan: 'L-1', slotKode: 'A-1' }));
+    await svc.markLunas(firstId);
+
+    // Pinjaman baru memakai slot A-1 yang sudah kosong
+    const secondId = await svc.createLoan(
+      payload({ cif: 'C2', numberLoan: 'L-2', slotKode: 'A-1' }),
+    );
+
+    await expect(svc.markLunas(firstId)).rejects.toThrow(/sudah berstatus LUNAS/);
+
+    const slot = await db.slots.get('A-1');
+    expect(slot?.status).toBe('TERISI');
+    expect(slot?.loanId).toBe(secondId);
   });
 
   it('menolak pinjaman yang tidak ada', async () => {

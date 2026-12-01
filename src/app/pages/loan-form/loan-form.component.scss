@@ -1,13 +1,84 @@
-.form-container {
-  max-width: 1100px;
+.form-page {
+  max-width: 1040px;
 }
-.row {
+
+.form-stack {
   display: flex;
-  gap: 16px;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section-card {
+  padding: 20px 24px;
+}
+
+.section-header {
+  display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.section-header .section-title {
+  margin: 0;
+}
+
+.section-desc {
+  margin: 4px 0 0;
+  font: var(--mat-sys-body-small);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
   margin-bottom: 8px;
 }
-.row mat-form-field {
-  flex: 1;
-  min-width: 200px;
+
+.jaminan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.jaminan-card {
+  background: var(--mat-sys-surface-container);
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+  padding: 14px 16px 8px;
+}
+
+.jaminan-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.jaminan-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: var(--mat-sys-label-medium);
+  font-weight: 600;
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--mat-sys-surface-container-low);
+  border: 1px solid var(--mat-sys-outline-variant);
+}
+
+.save-progress {
+  flex: 1 1 100%;
+  margin-bottom: 4px;
 }

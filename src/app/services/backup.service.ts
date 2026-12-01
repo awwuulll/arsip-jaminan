@@ -8,26 +8,42 @@ const LAST_BACKUP_KEY = 'arsip-jaminan:last-backup-at';
 export class BackupService {
   /** Jumlah record per tabel, dipakai untuk ringkasan di halaman backup. */
   async summary(): Promise<BackupCounts> {
-    return {
-      cif: await db.cif.count(),
-      loans: await db.loans.count(),
-      jaminan: await db.jaminan.count(),
-      slots: await db.slots.count(),
-    };
+    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, async () => {
+      const [cif, loans, jaminan, slots] = await Promise.all([
+        db.cif.count(),
+        db.loans.count(),
+        db.jaminan.count(),
+        db.slots.count(),
+      ]);
+      return { cif, loans, jaminan, slots };
+    });
   }
 
   /** Seluruh isi database dalam bentuk objek siap disimpan sebagai JSON. */
   async snapshot(): Promise<BackupData> {
-    return {
-      app: BACKUP_APP,
-      version: BACKUP_VERSION,
-      exportedAt: new Date().toISOString(),
-      counts: await this.summary(),
-      cif: await db.cif.toArray(),
-      loans: await db.loans.toArray(),
-      jaminan: await db.jaminan.toArray(),
-      slots: await db.slots.toArray(),
-    };
+    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, async () => {
+      const [cif, loans, jaminan, slots] = await Promise.all([
+        db.cif.toArray(),
+        db.loans.toArray(),
+        db.jaminan.toArray(),
+        db.slots.toArray(),
+      ]);
+      return {
+        app: BACKUP_APP,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        counts: {
+          cif: cif.length,
+          loans: loans.length,
+          jaminan: jaminan.length,
+          slots: slots.length,
+        },
+        cif,
+        loans,
+        jaminan,
+        slots,
+      };
+    });
   }
 
   /** Unduh seluruh data sebagai file JSON dan catat waktu backup terakhir. */

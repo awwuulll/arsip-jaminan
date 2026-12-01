@@ -1,90 +1,412 @@
-import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
-import { MatTableModule } from '@angular/material/table';
+import { Component, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
+import { MatChipsModule } from '@angular/material/chips';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MAT_FORM_FIELD_DEFAULT_OPTIONS, MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { MatPaginator, MatPaginatorIntl, MatPaginatorModule } from '@angular/material/paginator';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatSort, MatSortModule } from '@angular/material/sort';
+import { MatTableDataSource, MatTableModule } from '@angular/material/table';
+import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
+import { Loan, StatusLoan } from '../../models';
+import { CifService } from '../../services/cif.service';
 import { LoanService } from '../../services/loan.service';
-import { Loan } from '../../models';
 import { errorMessage } from '../../utils/error-message';
+import { IndonesianPaginatorIntl } from '../../utils/paginator-intl';
+
+type StatusFilter = 'SEMUA' | StatusLoan;
+
+interface LoanRow extends Loan {
+  namaCustomer: string;
+}
 
 @Component({
   selector: 'app-loan-list',
-  imports: [CommonModule, RouterLink, MatTableModule, MatButtonModule, MatSnackBarModule],
+  providers: [
+    { provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { appearance: 'outline' } },
+    { provide: MatPaginatorIntl, useClass: IndonesianPaginatorIntl },
+  ],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    MatTableModule,
+    MatSortModule,
+    MatPaginatorModule,
+    MatButtonModule,
+    MatChipsModule,
+    MatDialogModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressBarModule,
+    MatSnackBarModule,
+  ],
   template: `
-    <h2>Daftar Pinjaman</h2>
-    <table mat-table [dataSource]="loans()" style="width: 100%; box-shadow: var(--mat-sys-level1)">
-      <ng-container matColumnDef="cif">
-        <th mat-header-cell *matHeaderCellDef>CIF</th>
-        <td mat-cell *matCellDef="let l">{{ l.cif }}</td>
-      </ng-container>
-      <ng-container matColumnDef="numberLoan">
-        <th mat-header-cell *matHeaderCellDef>No. Pinjaman</th>
-        <td mat-cell *matCellDef="let l">{{ l.numberLoan }}</td>
-      </ng-container>
-      <ng-container matColumnDef="namaKreditur">
-        <th mat-header-cell *matHeaderCellDef>Kreditur</th>
-        <td mat-cell *matCellDef="let l">{{ l.namaKreditur }}</td>
-      </ng-container>
-      <ng-container matColumnDef="plafon">
-        <th mat-header-cell *matHeaderCellDef>Plafon</th>
-        <td mat-cell *matCellDef="let l">{{ l.plafon | currency: 'IDR' : 'symbol' : '1.0-0' }}</td>
-      </ng-container>
-      <ng-container matColumnDef="slotKode">
-        <th mat-header-cell *matHeaderCellDef>Slot</th>
-        <td mat-cell *matCellDef="let l">{{ l.slotKode }}</td>
-      </ng-container>
-      <ng-container matColumnDef="status">
-        <th mat-header-cell *matHeaderCellDef>Status</th>
-        <td mat-cell *matCellDef="let l">
-          <span class="status" [class.lunas]="l.status === 'LUNAS'">{{ l.status }}</span>
-        </td>
-      </ng-container>
-      <ng-container matColumnDef="aksi">
-        <th mat-header-cell *matHeaderCellDef>Aksi</th>
-        <td mat-cell *matCellDef="let l">
-          <a mat-stroked-button [routerLink]="['/loans', l.id]">Detail</a>
-          @if (l.status === 'AKTIF') {
-            <button mat-button (click)="lunas(l)">Tandai Lunas</button>
+    <div class="page-shell">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Daftar Pinjaman</h1>
+          <p class="page-subtitle">Cari arsip kredit, pantau slot rak, atau tandai pelunasan.</p>
+        </div>
+        <a matButton="filled" routerLink="/loans/new">
+          <mat-icon>add</mat-icon>
+          Input Berkas
+        </a>
+      </div>
+
+      <section class="m3-card filter-bar">
+        <mat-form-field class="search-field" subscriptSizing="dynamic">
+          <mat-icon matPrefix>search</mat-icon>
+          <mat-label>Cari pinjaman, CIF, kreditur, atau slot</mat-label>
+          <input
+            matInput
+            [ngModel]="searchQuery()"
+            (ngModelChange)="onSearchChange($event)"
+            placeholder="Mis. L-2026-001, Siti, atau A-1"
+            aria-label="Cari pinjaman"
+          />
+          @if (searchQuery()) {
+            <button
+              matIconButton
+              matSuffix
+              type="button"
+              aria-label="Hapus pencarian"
+              (click)="onSearchChange('')"
+            >
+              <mat-icon>close</mat-icon>
+            </button>
           }
-        </td>
-      </ng-container>
-      <tr mat-header-row *matHeaderRowDef="cols"></tr>
-      <tr mat-row *matRowDef="let row; columns: cols"></tr>
-    </table>
+        </mat-form-field>
+
+        <mat-chip-listbox
+          aria-label="Filter status pinjaman"
+          [value]="statusFilter()"
+          (change)="onStatusChange($event.value)"
+        >
+          <mat-chip-option value="SEMUA">Semua ({{ loans().length }})</mat-chip-option>
+          <mat-chip-option value="AKTIF">Aktif ({{ activeCount() }})</mat-chip-option>
+          <mat-chip-option value="LUNAS">Lunas ({{ settledCount() }})</mat-chip-option>
+        </mat-chip-listbox>
+      </section>
+
+      @if (loading()) {
+        <div class="m3-card-elevated loading-card">
+          <mat-progress-bar mode="indeterminate" />
+          <p class="muted-text">Memuat daftar pinjaman…</p>
+        </div>
+      } @else if (loans().length === 0) {
+        <div class="m3-card-elevated empty-state">
+          <span class="empty-icon">
+            <mat-icon>folder_open</mat-icon>
+          </span>
+          <h3>Belum ada berkas pinjaman</h3>
+          <p>
+            Mulai mencatat arsip kredit dengan mengisi formulir input berkas dan memilih slot
+            penyimpanan.
+          </p>
+          <a matButton="filled" routerLink="/loans/new">
+            <mat-icon>add</mat-icon>
+            Input Berkas Pertama
+          </a>
+        </div>
+      } @else {
+        @if (filteredCount() === 0) {
+          <div class="m3-card-elevated empty-state">
+            <span class="empty-icon">
+              <mat-icon>search_off</mat-icon>
+            </span>
+            <h3>Tidak ada pinjaman yang cocok</h3>
+            <p>Ubah kata kunci pencarian atau pilih status filter lainnya.</p>
+            <button matButton="tonal" type="button" (click)="resetFilters()">Reset Filter</button>
+          </div>
+        }
+
+        <div class="table-card" [hidden]="filteredCount() === 0">
+          <div class="table-scroll">
+            <table mat-table [dataSource]="dataSource" matSort>
+              <ng-container matColumnDef="cif">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>CIF &amp; Nasabah</th>
+                <td mat-cell *matCellDef="let l">
+                  <div class="cell-stack">
+                    <strong>{{ l.cif }}</strong>
+                    @if (l.namaCustomer && l.namaCustomer !== l.cif) {
+                      <small class="muted-text">{{ l.namaCustomer }}</small>
+                    }
+                  </div>
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="numberLoan">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>No. Pinjaman</th>
+                <td mat-cell *matCellDef="let l">
+                  <a class="loan-link" [routerLink]="['/loans', l.id]">{{ l.numberLoan }}</a>
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="namaKreditur">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>Kreditur</th>
+                <td mat-cell *matCellDef="let l">{{ l.namaKreditur }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="plafon">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>Plafon</th>
+                <td mat-cell *matCellDef="let l" class="tabular-nums">
+                  {{ l.plafon | currency: 'IDR' : 'symbol' : '1.0-0' }}
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="slotKode">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>Slot</th>
+                <td mat-cell *matCellDef="let l">
+                  @if (l.slotKode) {
+                    <span class="slot-pill" [class.released]="l.status === 'LUNAS'">
+                      {{ l.slotKode }}
+                    </span>
+                  } @else {
+                    <span class="muted-text">-</span>
+                  }
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="status">
+                <th mat-header-cell *matHeaderCellDef mat-sort-header>Status</th>
+                <td mat-cell *matCellDef="let l">
+                  <span class="status-badge" [class.neutral]="l.status === 'LUNAS'">
+                    {{ l.status }}
+                  </span>
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="aksi">
+                <th mat-header-cell *matHeaderCellDef>Aksi</th>
+                <td mat-cell *matCellDef="let l">
+                  <div class="actions-cell">
+                    <a matButton="outlined" [routerLink]="['/loans', l.id]">Detail</a>
+                    @if (l.status === 'AKTIF') {
+                      <button matButton="tonal" type="button" (click)="lunas(l)">
+                        Tandai Lunas
+                      </button>
+                    }
+                  </div>
+                </td>
+              </ng-container>
+
+              <tr mat-header-row *matHeaderRowDef="cols"></tr>
+              <tr mat-row *matRowDef="let row; columns: cols"></tr>
+            </table>
+          </div>
+
+          <mat-paginator
+            [pageSizeOptions]="[10, 25, 50]"
+            [pageSize]="10"
+            showFirstLastButtons
+            aria-label="Pilih halaman daftar pinjaman"
+          />
+        </div>
+      }
+    </div>
   `,
   styles: [
     `
-      .status {
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      .search-field {
+        flex: 1 1 280px;
+        max-width: 460px;
+      }
+      .loading-card {
+        overflow: hidden;
+      }
+      .loading-card p {
+        margin: 16px 20px;
+      }
+      .cell-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 0;
+      }
+      .loan-link {
         color: var(--mat-sys-primary);
         font-weight: 600;
+        text-decoration: none;
       }
-      .status.lunas {
+      .loan-link:hover {
+        text-decoration: underline;
+      }
+      .slot-pill {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font: var(--mat-sys-label-medium);
+        font-weight: 600;
+        background: var(--mat-sys-secondary-container);
+        color: var(--mat-sys-on-secondary-container);
+      }
+      .slot-pill.released {
+        background: var(--mat-sys-surface-container-highest);
         color: var(--mat-sys-on-surface-variant);
+        text-decoration: line-through;
+      }
+      .actions-cell {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 0;
+        white-space: nowrap;
       }
     `,
   ],
 })
 export class LoanListComponent implements OnInit {
   private loanSvc = inject(LoanService);
+  private cifSvc = inject(CifService);
+  private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
+  private route = inject(ActivatedRoute);
 
-  loans = signal<Loan[]>([]);
+  loans = signal<LoanRow[]>([]);
+  loading = signal(true);
+  searchQuery = signal('');
+  statusFilter = signal<StatusFilter>('SEMUA');
+  filteredCount = signal(0);
+
+  activeCount = computed(() => this.loans().filter((l) => l.status === 'AKTIF').length);
+  settledCount = computed(() => this.loans().filter((l) => l.status === 'LUNAS').length);
+
   cols = ['cif', 'numberLoan', 'namaKreditur', 'plafon', 'slotKode', 'status', 'aksi'];
+  readonly dataSource = new MatTableDataSource<LoanRow>([]);
+
+  @ViewChild(MatSort) set sort(value: MatSort | undefined) {
+    if (value) {
+      this.dataSource.sort = value;
+    }
+  }
+
+  @ViewChild(MatPaginator) set paginator(value: MatPaginator | undefined) {
+    if (value) {
+      this.dataSource.paginator = value;
+    }
+  }
+
+  constructor() {
+    this.dataSource.filterPredicate = (row, filterJson) => {
+      const { q, status } = JSON.parse(filterJson) as { q: string; status: StatusFilter };
+      if (status !== 'SEMUA' && row.status !== status) return false;
+      if (!q) return true;
+      const haystack = [
+        row.cif,
+        row.namaCustomer,
+        row.numberLoan,
+        row.namaKreditur,
+        row.slotKode ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    };
+
+    this.dataSource.sortingDataAccessor = (row, property) => {
+      switch (property) {
+        case 'plafon':
+          return row.plafon;
+        case 'slotKode':
+          return row.slotKode ?? '';
+        default:
+          return String((row as unknown as Record<string, unknown>)[property] ?? '').toLowerCase();
+      }
+    };
+  }
 
   async ngOnInit() {
+    this.route.queryParamMap.subscribe((params) => {
+      const status = params.get('status');
+      if (status === 'AKTIF' || status === 'LUNAS') {
+        this.statusFilter.set(status);
+      } else {
+        this.statusFilter.set('SEMUA');
+      }
+      this.applyFilter();
+    });
+
     await this.refresh();
   }
 
   async refresh() {
-    this.loans.set(await this.loanSvc.getAll());
+    this.loading.set(true);
+    try {
+      const [loans, cifs] = await Promise.all([this.loanSvc.getAll(), this.cifSvc.getAll()]);
+      const cifMap = new Map(cifs.map((c) => [c.cif, c.nama]));
+      const rows: LoanRow[] = [...loans]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((loan) => ({
+          ...loan,
+          namaCustomer: cifMap.get(loan.cif) ?? loan.cif,
+        }));
+      this.loans.set(rows);
+      this.dataSource.data = rows;
+      this.applyFilter();
+    } catch (error) {
+      this.snack.open(errorMessage(error, 'Gagal memuat daftar pinjaman.'), 'OK', {
+        duration: 5000,
+      });
+    } finally {
+      this.loading.set(false);
+    }
   }
 
-  async lunas(l: Loan) {
-    if (
-      !confirm(`Tandai LUNAS untuk pinjaman ${l.numberLoan}? Slot ${l.slotKode} akan dikosongkan.`)
-    )
-      return;
+  onSearchChange(query: string): void {
+    this.searchQuery.set(query);
+    this.applyFilter();
+  }
+
+  onStatusChange(status: StatusFilter | undefined): void {
+    this.statusFilter.set(status ?? 'SEMUA');
+    this.applyFilter();
+  }
+
+  resetFilters(): void {
+    this.searchQuery.set('');
+    this.statusFilter.set('SEMUA');
+    this.applyFilter();
+  }
+
+  async lunas(l: LoanRow) {
+    const confirmed = await firstValueFrom(
+      this.dialog
+        .open(ConfirmDialogComponent, {
+          width: '420px',
+          data: {
+            title: 'Tandai Pinjaman Lunas',
+            message:
+              'Pinjaman akan ditandai LUNAS dan berkas dilepas dari lokasi penyimpanan fisik.',
+            details: [
+              `No. Pinjaman: ${l.numberLoan}`,
+              `CIF: ${l.cif}${l.namaCustomer !== l.cif ? ` (${l.namaCustomer})` : ''}`,
+              ...(l.slotKode ? [`Slot ${l.slotKode} akan dikosongkan kembali`] : []),
+            ],
+            confirmLabel: 'Tandai Lunas',
+            icon: 'task_alt',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!confirmed) return;
+
     try {
       await this.loanSvc.markLunas(l.id!);
       this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
@@ -92,5 +414,14 @@ export class LoanListComponent implements OnInit {
     } catch (error) {
       this.snack.open(errorMessage(error), 'OK', { duration: 4000 });
     }
+  }
+
+  private applyFilter(): void {
+    this.dataSource.filter = JSON.stringify({
+      q: this.searchQuery().trim().toLowerCase(),
+      status: this.statusFilter(),
+    });
+    this.filteredCount.set(this.dataSource.filteredData.length);
+    this.dataSource.paginator?.firstPage();
   }
 }

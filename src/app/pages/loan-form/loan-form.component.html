@@ -1,111 +1,266 @@
-<form [formGroup]="form" (ngSubmit)="submit()" class="form-container">
-  <h2>Input Berkas Jaminan</h2>
-
-  <h3>Data CIF</h3>
-  <div class="row">
-    <mat-form-field
-      ><mat-label>CIF</mat-label>
-      <input matInput formControlName="cif" aria-label="Nomor CIF" />
-    </mat-form-field>
-    <mat-form-field
-      ><mat-label>Nama Customer (isi jika CIF baru)</mat-label>
-      <input matInput formControlName="namaCustomer" aria-label="nama Customer" />
-    </mat-form-field>
+<div class="page-shell form-page">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Input Berkas Jaminan</h1>
+      <p class="page-subtitle">
+        Catat data pinjaman, pilih slot penyimpanan, dan tambahkan satu atau lebih dokumen jaminan.
+      </p>
+    </div>
+    <a matButton="outlined" routerLink="/loans">
+      <mat-icon>arrow_back</mat-icon>
+      Kembali
+    </a>
   </div>
 
-  <h3>Data Pinjaman</h3>
-  <div class="row">
-    <mat-form-field
-      ><mat-label>Nomor Pinjaman</mat-label>
-      <input matInput formControlName="numberLoan" aria-label="Nomor Pinjaman" />
-    </mat-form-field>
-    <mat-form-field
-      ><mat-label>Nama Kreditur</mat-label>
-      <input matInput formControlName="namaKreditur" aria-label="Nama Kreditur" />
-    </mat-form-field>
-  </div>
-  <div class="row">
-    <mat-form-field
-      ><mat-label>Tanggal Perjanjian</mat-label>
-      <input
-        matInput
-        [matDatepicker]="dp1"
-        formControlName="tanggalPerjanjianKredit"
-        aria-label="Tanggal Perjanjian"
-      />
-      <mat-datepicker-toggle matIconSuffix [for]="dp1" />
-      <mat-datepicker #dp1 />
-    </mat-form-field>
-    <mat-form-field
-      ><mat-label>Nomor Perjanjian</mat-label>
-      <input matInput formControlName="nomorPerjanjianKredit" aria-label="Nomor Perjanjian" />
-    </mat-form-field>
-  </div>
-  <div class="row">
-    <mat-form-field
-      ><mat-label>Plafon (Rp)</mat-label>
-      <input matInput type="number" formControlName="plafon" aria-label="Plafon (Rp)" />
-    </mat-form-field>
-    <mat-form-field
-      ><mat-label>Slot Penyimpanan</mat-label>
-      <mat-select formControlName="slotKode">
-        @for (s of availableSlots(); track s.kode) {
-          <mat-option [value]="s.kode">{{ s.kode }}</mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
-  </div>
+  @if (!slotsLoading() && availableSlots().length === 0) {
+    <div class="m3-callout">
+      <div class="m3-callout-body">
+        <mat-icon>warning</mat-icon>
+        <span>
+          Belum ada slot kosong yang tersedia. Buat laci dan rak terlebih dahulu sebelum menyimpan
+          berkas pinjaman baru.
+        </span>
+      </div>
+      <a matButton="tonal" routerLink="/slots">
+        <mat-icon>inventory_2</mat-icon>
+        Buat Laci &amp; Rak
+      </a>
+    </div>
+  }
 
-  <h3>Jaminan</h3>
-  <div formArrayName="jaminan">
-    @for (ctrl of jaminanArray.controls; track $index) {
-      <div class="row" [formGroupName]="$index">
-        <mat-form-field
-          ><mat-label>Jenis</mat-label>
-          <mat-select formControlName="jenis">
-            @for (j of jenisJaminanList; track j) {
-              <mat-option [value]="j">{{ j }}</mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
-        <mat-form-field
-          ><mat-label>Nama</mat-label>
-          <input matInput formControlName="nama" aria-label="Nama" />
-        </mat-form-field>
-        <mat-form-field
-          ><mat-label>Nomor</mat-label>
-          <input matInput formControlName="nomor" aria-label="Nomor" />
-        </mat-form-field>
-        <mat-form-field
-          ><mat-label>Tanggal SK</mat-label>
+  <form [formGroup]="form" (ngSubmit)="submit()" class="form-stack">
+    <section class="m3-card-elevated section-card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">1. Data Nasabah (CIF)</h2>
+          <p class="muted-text section-desc">
+            Ketik nomor CIF baru atau pilih CIF yang sudah pernah tercatat.
+          </p>
+        </div>
+      </div>
+
+      <div class="row">
+        <mat-form-field>
+          <mat-label>CIF</mat-label>
           <input
             matInput
-            [matDatepicker]="dpJ"
-            formControlName="tanggalSk"
-            aria-label="Tanggal SK"
+            formControlName="cif"
+            [matAutocomplete]="cifAuto"
+            aria-label="Nomor CIF"
           />
-          <mat-datepicker-toggle matIconSuffix [for]="dpJ" />
-          <mat-datepicker #dpJ />
+          <mat-autocomplete
+            #cifAuto="matAutocomplete"
+            (optionSelected)="onSelectCif($event.option.value)"
+          >
+            @for (c of filteredCifs(); track c.cif) {
+              <mat-option [value]="c.cif">
+                <strong>{{ c.cif }}</strong>
+                @if (c.nama && c.nama !== c.cif) {
+                  <span> — {{ c.nama }}</span>
+                }
+              </mat-option>
+            }
+          </mat-autocomplete>
+          @if (matchedCif(); as found) {
+            <mat-hint>CIF terdaftar: {{ found.nama }}</mat-hint>
+          } @else {
+            <mat-hint>CIF baru akan dibuat otomatis saat berkas disimpan</mat-hint>
+          }
+          @if (form.controls.cif.hasError('required')) {
+            <mat-error>Nomor CIF wajib diisi</mat-error>
+          }
         </mat-form-field>
-        <mat-form-field
-          ><mat-label>Asli/Copy</mat-label>
-          <mat-select formControlName="jenisBerkas">
-            @for (b of jenisBerkasList; track b) {
-              <mat-option [value]="b">{{ b }}</mat-option>
+
+        <mat-form-field>
+          <mat-label>Nama Customer (untuk CIF baru)</mat-label>
+          <input matInput formControlName="namaCustomer" aria-label="Nama Customer" />
+          @if (matchedCif(); as found) {
+            <mat-hint>Nama CIF tersimpan ({{ found.nama }}) tetap dipertahankan</mat-hint>
+          } @else {
+            <mat-hint>Opsional; jika kosong akan diisi nomor CIF</mat-hint>
+          }
+        </mat-form-field>
+      </div>
+    </section>
+
+    <section class="m3-card-elevated section-card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">2. Data Pinjaman &amp; Lokasi Rak</h2>
+          <p class="muted-text section-desc">Informasi perjanjian kredit dan slot arsip fisik.</p>
+        </div>
+      </div>
+
+      <div class="row">
+        <mat-form-field>
+          <mat-label>Nomor Pinjaman</mat-label>
+          <input matInput formControlName="numberLoan" aria-label="Nomor Pinjaman" />
+          @if (form.controls.numberLoan.hasError('required')) {
+            <mat-error>Nomor pinjaman wajib diisi</mat-error>
+          }
+        </mat-form-field>
+
+        <mat-form-field>
+          <mat-label>Nama Kreditur</mat-label>
+          <input matInput formControlName="namaKreditur" aria-label="Nama Kreditur" />
+          @if (form.controls.namaKreditur.hasError('required')) {
+            <mat-error>Nama kreditur wajib diisi</mat-error>
+          }
+        </mat-form-field>
+      </div>
+
+      <div class="row">
+        <mat-form-field>
+          <mat-label>Tanggal Perjanjian</mat-label>
+          <input
+            matInput
+            [matDatepicker]="dp1"
+            formControlName="tanggalPerjanjianKredit"
+            aria-label="Tanggal Perjanjian"
+          />
+          <mat-datepicker-toggle matIconSuffix [for]="dp1" />
+          <mat-datepicker #dp1 />
+          @if (form.controls.tanggalPerjanjianKredit.hasError('required')) {
+            <mat-error>Tanggal perjanjian wajib diisi</mat-error>
+          } @else if (form.controls.tanggalPerjanjianKredit.hasError('invalidDate')) {
+            <mat-error>Format tanggal tidak valid</mat-error>
+          }
+        </mat-form-field>
+
+        <mat-form-field>
+          <mat-label>Nomor Perjanjian</mat-label>
+          <input matInput formControlName="nomorPerjanjianKredit" aria-label="Nomor Perjanjian" />
+          @if (form.controls.nomorPerjanjianKredit.hasError('required')) {
+            <mat-error>Nomor perjanjian wajib diisi</mat-error>
+          }
+        </mat-form-field>
+      </div>
+
+      <div class="row">
+        <mat-form-field>
+          <mat-label>Plafon (Rp)</mat-label>
+          <input matInput type="number" min="1" formControlName="plafon" aria-label="Plafon (Rp)" />
+          @if (plafonPreview(); as amount) {
+            <mat-hint>Terbaca: {{ amount | currency: 'IDR' : 'symbol' : '1.0-0' }}</mat-hint>
+          }
+          @if (form.controls.plafon.hasError('required') || form.controls.plafon.hasError('min')) {
+            <mat-error>Plafon harus lebih dari Rp 0</mat-error>
+          }
+        </mat-form-field>
+
+        <mat-form-field>
+          <mat-label>Slot Penyimpanan</mat-label>
+          <mat-select formControlName="slotKode">
+            @for (s of availableSlots(); track s.kode) {
+              <mat-option [value]="s.kode"
+                >{{ s.kode }} (Laci {{ s.laci }}, Rak {{ s.rak }})</mat-option
+              >
             }
           </mat-select>
+          <mat-hint>{{ availableSlots().length }} slot kosong tersedia</mat-hint>
+          @if (form.controls.slotKode.hasError('required')) {
+            <mat-error>Pilih slot penyimpanan</mat-error>
+          }
         </mat-form-field>
-        <button type="button" mat-icon-button color="warn" (click)="removeJaminan($index)">
-          <mat-icon>delete</mat-icon>
+      </div>
+    </section>
+
+    <section class="m3-card-elevated section-card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">3. Dokumen Jaminan ({{ jaminanArray.length }})</h2>
+          <p class="muted-text section-desc">
+            Tambahkan seluruh SK jaminan yang disimpan dalam berkas pinjaman ini.
+          </p>
+        </div>
+        <button type="button" matButton="tonal" (click)="addJaminan()">
+          <mat-icon>add</mat-icon> Tambah Jaminan
         </button>
       </div>
-    }
-  </div>
-  <button type="button" mat-stroked-button (click)="addJaminan()">
-    <mat-icon>add</mat-icon> Tambah Jaminan
-  </button>
 
-  <div style="margin-top: 24px">
-    <button mat-raised-button color="primary" type="submit">Simpan Berkas</button>
-  </div>
-</form>
+      <div formArrayName="jaminan" class="jaminan-list">
+        @for (ctrl of jaminanArray.controls; track $index) {
+          <div class="jaminan-card" [formGroupName]="$index">
+            <div class="jaminan-card-head">
+              <span class="jaminan-badge">Jaminan #{{ $index + 1 }}</span>
+              <button
+                type="button"
+                matIconButton
+                aria-label="Hapus jaminan"
+                matTooltip="Hapus jaminan"
+                [disabled]="jaminanArray.length === 1"
+                (click)="removeJaminan($index)"
+              >
+                <mat-icon>delete</mat-icon>
+              </button>
+            </div>
+
+            <div class="row">
+              <mat-form-field>
+                <mat-label>Jenis</mat-label>
+                <mat-select formControlName="jenis">
+                  @for (j of jenisJaminanList; track j) {
+                    <mat-option [value]="j">{{ j }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field>
+                <mat-label>Nama</mat-label>
+                <input matInput formControlName="nama" aria-label="Nama" />
+                @if (ctrl.get('nama')?.hasError('required')) {
+                  <mat-error>Nama jaminan wajib diisi</mat-error>
+                }
+              </mat-form-field>
+
+              <mat-form-field>
+                <mat-label>Nomor</mat-label>
+                <input matInput formControlName="nomor" aria-label="Nomor" />
+                @if (ctrl.get('nomor')?.hasError('required')) {
+                  <mat-error>Nomor jaminan wajib diisi</mat-error>
+                }
+              </mat-form-field>
+
+              <mat-form-field>
+                <mat-label>Tanggal SK</mat-label>
+                <input
+                  matInput
+                  [matDatepicker]="dpJ"
+                  formControlName="tanggalSk"
+                  aria-label="Tanggal SK"
+                />
+                <mat-datepicker-toggle matIconSuffix [for]="dpJ" />
+                <mat-datepicker #dpJ />
+                @if (ctrl.get('tanggalSk')?.hasError('required')) {
+                  <mat-error>Tanggal SK wajib diisi</mat-error>
+                } @else if (ctrl.get('tanggalSk')?.hasError('invalidDate')) {
+                  <mat-error>Tanggal tidak valid</mat-error>
+                }
+              </mat-form-field>
+
+              <mat-form-field>
+                <mat-label>Asli/Copy</mat-label>
+                <mat-select formControlName="jenisBerkas">
+                  @for (b of jenisBerkasList; track b) {
+                    <mat-option [value]="b">{{ b }}</mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            </div>
+          </div>
+        }
+      </div>
+    </section>
+
+    <div class="form-actions">
+      @if (saving()) {
+        <mat-progress-bar mode="indeterminate" class="save-progress" />
+      }
+      <a matButton="outlined" routerLink="/loans">Batal</a>
+      <button matButton="filled" type="submit" [disabled]="saving()">
+        <mat-icon>check_circle</mat-icon>
+        {{ saving() ? 'Menyimpan…' : 'Simpan Berkas' }}
+      </button>
+    </div>
+  </form>
+</div>

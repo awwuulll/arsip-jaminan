@@ -82,6 +82,21 @@ describe('LoanDetailComponent', () => {
     expect(host.querySelector('table')).not.toBeNull();
   });
 
+  it('menampilkan keterangan slot sudah dilepas untuk pinjaman LUNAS', async () => {
+    const getDetail = vi.fn(async () => ({
+      loan: { ...LOAN, status: 'LUNAS' as const, tanggalLunas: '2026-03-01T00:00:00.000Z' },
+      jaminan: JAMINAN,
+      // Simulasikan slot A-1 kini sudah ditempati pinjaman lain
+      slot: { ...SLOT, loanId: 99, status: 'TERISI' as const },
+      cif: { cif: 'C1', nama: 'Siti Aminah', createdAt: new Date('2026-01-01T00:00:00.000Z') },
+    }));
+    const fixture = await create(getDetail);
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+    expect(text).toContain('slot A-1 telah dilepas');
+    expect(text).not.toContain('Status Slot');
+  });
+
   it('menampilkan pesan bila pinjaman tidak ditemukan', async () => {
     const getDetail = vi.fn(async () => {
       throw new Error('Loan tidak ditemukan');

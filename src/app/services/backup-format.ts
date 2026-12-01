@@ -47,7 +47,7 @@ function text(obj: Record<string, unknown>, key: string, where: string): string 
   if (typeof value !== 'string' || value.trim() === '') {
     fail(`${where}: "${key}" wajib diisi.`);
   }
-  return value;
+  return value.trim();
 }
 
 function optionalText(
@@ -65,20 +65,36 @@ function optionalText(
 
 function number(obj: Record<string, unknown>, key: string, where: string): number {
   const value = obj[key];
-  if (typeof value !== 'number' || Number.isNaN(value)) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
     fail(`${where}: "${key}" harus berupa angka.`);
   }
   return value;
 }
 
-function optionalNumber(
+function positiveNumber(obj: Record<string, unknown>, key: string, where: string): number {
+  const value = number(obj, key, where);
+  if (value <= 0) {
+    fail(`${where}: "${key}" harus lebih dari 0.`);
+  }
+  return value;
+}
+
+function positiveInteger(obj: Record<string, unknown>, key: string, where: string): number {
+  const value = number(obj, key, where);
+  if (!Number.isInteger(value) || value < 1) {
+    fail(`${where}: "${key}" harus berupa bilangan bulat positif.`);
+  }
+  return value;
+}
+
+function optionalPositiveInteger(
   obj: Record<string, unknown>,
   key: string,
   where: string,
 ): number | undefined {
   const value = obj[key];
   if (value === undefined || value === null) return undefined;
-  return number(obj, key, where);
+  return positiveInteger(obj, key, where);
 }
 
 function oneOf<T extends string>(
@@ -102,6 +118,25 @@ function toDate(value: unknown, where: string, key: string): Date {
   return parsed;
 }
 
+function isoText(obj: Record<string, unknown>, key: string, where: string): string {
+  const value = text(obj, key, where);
+  toDate(value, where, key);
+  return value;
+}
+
+function optionalIsoText(
+  obj: Record<string, unknown>,
+  key: string,
+  where: string,
+): string | undefined {
+  const value = optionalText(obj, key, where);
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  toDate(trimmed, where, key);
+  return trimmed;
+}
+
 function optionalDate(obj: Record<string, unknown>, key: string, where: string): Date | undefined {
   const value = obj[key];
   if (value === undefined || value === null) return undefined;
@@ -123,7 +158,7 @@ export function parseBackup(json: string): BackupData {
   if (!isRecord(raw)) {
     fail('Isi file backup bukan objek JSON.');
   }
-  if (raw['app'] !== undefined && raw['app'] !== BACKUP_APP) {
+  if (raw['app'] !== BACKUP_APP) {
     fail('File ini bukan backup aplikasi Arsip Jaminan.');
   }
   const version = raw['version'];
@@ -132,6 +167,9 @@ export function parseBackup(json: string): BackupData {
       `Versi backup ${String(version)} tidak didukung. Aplikasi ini memakai versi ${BACKUP_VERSION}.`,
     );
   }
+
+  const exportedAt =
+    optionalIsoText(raw, 'exportedAt', 'Header backup') ?? new Date().toISOString();
 
   const cif: Cif[] = asArray(raw, 'cif').map((item, index) => {
     const where = `Data CIF #${index + 1}`;
@@ -148,7 +186,7 @@ export function parseBackup(json: string): BackupData {
   const loans: Loan[] = asArray(raw, 'loans').map((item, index) => {
     const where = `Data pinjaman #${index + 1}`;
     if (!isRecord(item)) fail(`${where}: bukan objek.`);
-    const id = optionalNumber(item, 'id', where);
+    const id = optionalPositiveInteger(item, 'id', where);
     if (id === undefined) {
       fail(`${where}: "id" wajib ada supaya relasi jaminan tetap utuh.`);
     }
@@ -157,12 +195,12 @@ export function parseBackup(json: string): BackupData {
       cif: text(item, 'cif', where),
       numberLoan: text(item, 'numberLoan', where),
       namaKreditur: text(item, 'namaKreditur', where),
-      tanggalPerjanjianKredit: text(item, 'tanggalPerjanjianKredit', where),
+      tanggalPerjanjianKredit: isoText(item, 'tanggalPerjanjianKredit', where),
       nomorPerjanjianKredit: text(item, 'nomorPerjanjianKredit', where),
-      plafon: number(item, 'plafon', where),
+      plafon: positiveNumber(item, 'plafon', where),
       status: oneOf(item, 'status', STATUS_LOAN, where),
-      slotKode: optionalText(item, 'slotKode', where),
-      tanggalLunas: optionalText(item, 'tanggalLunas', where),
+      slotKode: optionalText(item, 'slotKode', where)?.trim() || undefined,
+      tanggalLunas: optionalIsoText(item, 'tanggalLunas', where),
       createdAt: toDate(item['createdAt'], where, 'createdAt'),
     };
   });
@@ -170,17 +208,17 @@ export function parseBackup(json: string): BackupData {
   const jaminan: Jaminan[] = asArray(raw, 'jaminan').map((item, index) => {
     const where = `Data jaminan #${index + 1}`;
     if (!isRecord(item)) fail(`${where}: bukan objek.`);
-    const id = optionalNumber(item, 'id', where);
+    const id = optionalPositiveInteger(item, 'id', where);
     if (id === undefined) {
       fail(`${where}: "id" wajib ada.`);
     }
     return {
       id,
-      loanId: number(item, 'loanId', where),
+      loanId: positiveInteger(item, 'loanId', where),
       jenis: oneOf(item, 'jenis', JENIS_JAMINAN, where),
       nama: text(item, 'nama', where),
       nomor: text(item, 'nomor', where),
-      tanggalSk: text(item, 'tanggalSk', where),
+      tanggalSk: isoText(item, 'tanggalSk', where),
       jenisBerkas: oneOf(item, 'jenisBerkas', JENIS_BERKAS, where),
     };
   });
@@ -191,10 +229,10 @@ export function parseBackup(json: string): BackupData {
     return {
       kode: text(item, 'kode', where),
       laci: text(item, 'laci', where),
-      rak: number(item, 'rak', where),
+      rak: positiveInteger(item, 'rak', where),
       status: oneOf(item, 'status', STATUS_SLOT, where),
-      loanId: optionalNumber(item, 'loanId', where),
-      cif: optionalText(item, 'cif', where),
+      loanId: optionalPositiveInteger(item, 'loanId', where),
+      cif: optionalText(item, 'cif', where)?.trim() || undefined,
       occupiedAt: optionalDate(item, 'occupiedAt', where),
     };
   });
@@ -207,49 +245,80 @@ export function parseBackup(json: string): BackupData {
     cifKeys.add(record.cif);
   }
 
-  const loanIds = new Set<number>();
+  const loansById = new Map<number, Loan>();
+  const numberLoans = new Set<string>();
   for (const record of loans) {
-    if (loanIds.has(record.id!)) {
+    if (loansById.has(record.id!)) {
       fail(`Pinjaman dengan id ${record.id} muncul lebih dari sekali di file backup.`);
     }
-    loanIds.add(record.id!);
+    if (numberLoans.has(record.numberLoan)) {
+      fail(`Nomor pinjaman "${record.numberLoan}" muncul lebih dari sekali di file backup.`);
+    }
+    loansById.set(record.id!, record);
+    numberLoans.add(record.numberLoan);
   }
 
-  const slotCodes = new Set<string>();
+  const slotsByCode = new Map<string, Slot>();
   for (const record of slots) {
-    if (slotCodes.has(record.kode)) {
+    if (slotsByCode.has(record.kode)) {
       fail(`Slot "${record.kode}" muncul lebih dari sekali di file backup.`);
     }
-    slotCodes.add(record.kode);
+    slotsByCode.set(record.kode, record);
   }
 
+  const activeSlotOwners = new Map<string, Loan>();
   for (const record of loans) {
     if (!cifKeys.has(record.cif)) {
       fail(`Pinjaman ${record.numberLoan} menunjuk CIF "${record.cif}" yang tidak ada di file.`);
     }
-    if (record.slotKode && !slotCodes.has(record.slotKode)) {
-      fail(
-        `Pinjaman ${record.numberLoan} menunjuk slot "${record.slotKode}" yang tidak ada di file.`,
-      );
+    if (record.slotKode) {
+      const slot = slotsByCode.get(record.slotKode);
+      if (!slot) {
+        fail(
+          `Pinjaman ${record.numberLoan} menunjuk slot "${record.slotKode}" yang tidak ada di file.`,
+        );
+      }
+      if (record.status === 'AKTIF') {
+        if (activeSlotOwners.has(record.slotKode)) {
+          fail(`Slot "${record.slotKode}" dipakai lebih dari satu pinjaman aktif.`);
+        }
+        activeSlotOwners.set(record.slotKode, record);
+        if (slot.status !== 'TERISI' || slot.loanId !== record.id) {
+          fail(
+            `Pinjaman aktif ${record.numberLoan} menunjuk slot "${record.slotKode}" yang tidak sinkron.`,
+          );
+        }
+      }
     }
   }
   for (const record of jaminan) {
-    if (!loanIds.has(record.loanId)) {
+    if (!loansById.has(record.loanId)) {
       fail(
         `Jaminan "${record.nomor}" menunjuk pinjaman id ${record.loanId} yang tidak ada di file.`,
       );
     }
   }
   for (const record of slots) {
-    if (record.loanId !== undefined && !loanIds.has(record.loanId)) {
-      fail(`Slot "${record.kode}" menunjuk pinjaman id ${record.loanId} yang tidak ada di file.`);
+    if (record.status === 'TERISI') {
+      if (record.loanId === undefined) {
+        fail(`Slot "${record.kode}" berstatus TERISI tetapi tidak memiliki loanId.`);
+      }
+      const loan = loansById.get(record.loanId);
+      if (!loan) {
+        fail(`Slot "${record.kode}" menunjuk pinjaman id ${record.loanId} yang tidak ada di file.`);
+      }
+      if (loan.status !== 'AKTIF' || loan.slotKode !== record.kode) {
+        fail(`Slot "${record.kode}" terisi oleh pinjaman ${loan.numberLoan} yang tidak sinkron.`);
+      }
+    } else if (record.loanId !== undefined) {
+      fail(`Slot "${record.kode}" berstatus KOSONG tetapi masih menunjuk pinjaman.`);
     }
   }
 
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
-    exportedAt: optionalText(raw, 'exportedAt', 'Header backup') ?? new Date().toISOString(),
+    exportedAt,
     counts: {
       cif: cif.length,
       loans: loans.length,

@@ -9,10 +9,18 @@ export class CifService {
   }
 
   async ensure(data: Pick<Cif, 'cif' | 'nama'>) {
-    const existing = await db.cif.get(data.cif);
-    if (existing) return existing;
-    const record: Cif = { ...data, createdAt: new Date() };
-    await db.cif.add(record);
-    return record;
+    const cif = data.cif.trim();
+    if (!cif) {
+      throw new Error('CIF wajib diisi.');
+    }
+    const nama = data.nama.trim() || cif;
+
+    return db.transaction('rw', db.cif, async () => {
+      const existing = await db.cif.get(cif);
+      if (existing) return existing;
+      const record: Cif = { cif, nama, createdAt: new Date() };
+      await db.cif.add(record);
+      return record;
+    });
   }
 }
