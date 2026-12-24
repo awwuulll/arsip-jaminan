@@ -100,4 +100,30 @@ describe('SlotService', () => {
     expect(await svc.deleteKabinet('FC1')).toBe(250);
     expect(await svc.getAll()).toHaveLength(0);
   });
+
+  it('mengubah kapasitas laci (memperbesar ke 60 dan mengecilkan ke 30) tanpa mengganggu berkas aktif', async () => {
+    await svc.seedCabinet('FC1', 2, 50);
+
+    // Perbesar Laci 1 dari 50 -> 60
+    const expanded = await svc.resizeLaci('FC1-L1', 60);
+    expect(expanded).toEqual({ previous: 50, current: 60, added: 10, removed: 0 });
+
+    // Isi 1 berkas di Laci 2 pada rak 1, lalu kecilkan ke 30
+    await db.slots.update('FC1-L2-1', { status: 'TERISI', loanId: 10, cif: '1001' });
+    const shrunk = await svc.resizeLaci('FC1-L2', 30);
+    expect(shrunk).toEqual({ previous: 50, current: 30, added: 0, removed: 20 });
+
+    // Pastikan berkas aktif di rak 1 tetap aman
+    const occupiedSlot = await db.slots.get('FC1-L2-1');
+    expect(occupiedSlot?.status).toBe('TERISI');
+    expect(occupiedSlot?.loanId).toBe(10);
+
+    // Tolak pengecilan di bawah jumlah berkas aktif
+    await db.slots.update('FC1-L2-2', { status: 'TERISI', loanId: 11, cif: '1002' });
+    await expect(svc.resizeLaci('FC1-L2', 1)).rejects.toThrow(/masih ada 2 berkas aktif/);
+
+    // Tolak batas di luar 1..200
+    await expect(svc.resizeLaci('FC1-L1', 0)).rejects.toThrow(/antara 1 sampai 200/);
+    await expect(svc.resizeLaci('FC1-L1', 201)).rejects.toThrow(/antara 1 sampai 200/);
+  });
 });

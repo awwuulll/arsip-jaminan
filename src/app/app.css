@@ -2,15 +2,19 @@
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  background: var(--bg);
 }
 
 .top-app-bar {
-  background: var(--mat-sys-surface-container-low);
-  color: var(--mat-sys-on-surface);
-  border-bottom: 1px solid var(--mat-sys-outline-variant);
-  padding: 0 16px;
+  height: 64px;
+  min-height: 64px;
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: 1px solid var(--border);
+  padding: 0 32px;
   gap: 12px;
   flex-shrink: 0;
+  z-index: 20;
 }
 
 .brand-group {
@@ -22,28 +26,37 @@
 .brand-badge {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--mat-sys-primary-container);
-  color: var(--mat-sys-on-primary-container);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.brand-badge mat-icon {
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 
 .brand-title {
-  font: var(--mat-sys-title-medium);
-  font-weight: 600;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
 }
 
 .brand-subtitle {
-  font: var(--mat-sys-label-small);
-  color: var(--mat-sys-on-surface-variant);
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--ink-muted);
 }
 
 .toolbar-spacer {
@@ -54,63 +67,100 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
-  background: var(--mat-sys-surface-container-high);
-  color: var(--mat-sys-on-surface-variant);
-  font: var(--mat-sys-label-medium);
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
 .local-pill mat-icon {
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
 }
 
 .sidenav-container {
   flex: 1;
   min-height: 0;
-  background: var(--mat-sys-surface);
+  background: var(--bg);
 }
 
 .sidenav {
-  width: 260px;
-  background: var(--mat-sys-surface-container-low);
-  border-right: 1px solid var(--mat-sys-outline-variant);
-  padding: 12px 0;
+  width: 240px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: 24px 16px;
 }
 
 .nav-section-label {
-  padding: 8px 24px 6px;
-  font: var(--mat-sys-label-medium);
-  color: var(--mat-sys-on-surface-variant);
-  letter-spacing: 0.04em;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.65rem;
+  font-weight: 600;
   text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-light);
+  padding: 8px 12px;
 }
 
 .nav-list {
-  padding: 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .nav-item {
-  border-radius: 999px;
-  margin-bottom: 4px;
+  border-radius: var(--radius);
+  min-height: 40px;
+  height: 40px;
+  padding: 0 14px !important;
+  color: var(--ink-muted);
+  --mat-list-list-item-label-text-color: var(--ink-muted);
+  --mat-list-list-item-leading-icon-color: var(--ink-muted);
+  --mat-list-list-item-label-text-size: 0.85rem;
+  --mat-list-list-item-label-text-weight: 500;
+  --mat-list-list-item-leading-icon-size: 18px;
+}
+
+.nav-item mat-icon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  margin-right: 12px;
+}
+
+.nav-item:hover {
+  background: #f8fafc;
 }
 
 .nav-item.active {
-  background: var(--mat-sys-secondary-container);
-  color: var(--mat-sys-on-secondary-container);
-  --mat-list-list-item-label-text-color: var(--mat-sys-on-secondary-container);
-  --mat-list-list-item-leading-icon-color: var(--mat-sys-on-secondary-container);
-  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+  --mat-list-list-item-label-text-color: var(--accent);
+  --mat-list-list-item-leading-icon-color: var(--accent);
+  --mat-list-list-item-label-text-weight: 600;
 }
 
 .sidenav-content {
-  background: var(--mat-sys-surface);
+  background: var(--bg);
 }
 
 .main-content {
-  padding: 24px;
+  padding: 32px 48px 60px;
+}
+
+@media (max-width: 959.98px) {
+  .top-app-bar {
+    padding: 0 16px;
+  }
+
+  .main-content {
+    padding: 24px 20px 48px;
+  }
 }
 
 @media (max-width: 767.98px) {
@@ -120,6 +170,6 @@
   }
 
   .main-content {
-    padding: 16px;
+    padding: 16px 14px 36px;
   }
 }

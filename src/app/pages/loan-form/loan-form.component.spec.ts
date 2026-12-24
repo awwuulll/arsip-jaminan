@@ -91,9 +91,10 @@ describe('LoanFormComponent', () => {
 
     comp.form.patchValue({
       cif: '   ',
-      numberLoan: 'L-1',
+      namaCustomer: '   ',
+      numberLoan: '12345',
       namaKreditur: 'Bank A',
-      nomorPerjanjianKredit: 'PK-1',
+      nomorPerjanjianKredit: '67890',
       plafon: 1_000_000,
       slotKode: 'A-1',
     });
@@ -102,7 +103,33 @@ describe('LoanFormComponent', () => {
     await comp.submit();
 
     expect(comp.form.invalid).toBe(true);
+    expect(comp.form.controls.namaCustomer.hasError('required')).toBe(true);
     expect(createLoan).not.toHaveBeenCalled();
+  });
+
+  it('menolak karakter tidak valid pada CIF, nomor pinjaman, nama kreditur, dan nomor perjanjian', async () => {
+    const { fixture } = await setup();
+    const comp = fixture.componentInstance;
+
+    comp.form.patchValue({
+      cif: 'C123',
+      namaCustomer: 'Budi',
+      numberLoan: 'L-1',
+      namaKreditur: 'Bank 123',
+      nomorPerjanjianKredit: 'PK-1',
+      plafon: 1_000_000,
+      slotKode: 'A-1',
+    });
+    comp.jaminanArray.at(0).patchValue({ nama: 'SK Budi', nomor: 'S-1' });
+    fixture.detectChanges();
+
+    expect(comp.form.controls.cif.hasError('numericOnly')).toBe(true);
+    expect(comp.form.controls.numberLoan.hasError('numericOnly')).toBe(true);
+    expect(comp.form.controls.namaKreditur.hasError('alphabeticOnly')).toBe(true);
+    expect(comp.form.controls.nomorPerjanjianKredit.hasError('numericOnly')).toBe(true);
+
+    const submitBtn: HTMLButtonElement = fixture.nativeElement.querySelector('button[type="submit"]');
+    expect(submitBtn.disabled).toBe(true);
   });
 
   it('mengirim data yang sudah di-trim dan mencegah double-submit saat menyimpan', async () => {
@@ -117,15 +144,19 @@ describe('LoanFormComponent', () => {
     const comp = fixture.componentInstance;
 
     comp.form.patchValue({
-      cif: ' C1 ',
+      cif: ' 1001 ',
       namaCustomer: ' Budi ',
-      numberLoan: ' L-1 ',
+      numberLoan: ' 2001 ',
       namaKreditur: ' Bank A ',
-      nomorPerjanjianKredit: ' PK-1 ',
+      nomorPerjanjianKredit: ' 3001 ',
       plafon: 2_500_000,
       slotKode: 'A-1',
     });
     comp.jaminanArray.at(0).patchValue({ nama: ' SK Budi ', nomor: ' S-1 ' });
+    fixture.detectChanges();
+
+    const submitBtn: HTMLButtonElement = fixture.nativeElement.querySelector('button[type="submit"]');
+    expect(submitBtn.disabled).toBe(false);
 
     const first = comp.submit();
     const second = comp.submit();
@@ -133,11 +164,11 @@ describe('LoanFormComponent', () => {
     expect(createLoan).toHaveBeenCalledTimes(1);
     expect(createLoan).toHaveBeenCalledWith(
       expect.objectContaining({
-        cif: 'C1',
+        cif: '1001',
         namaCustomer: 'Budi',
-        numberLoan: 'L-1',
+        numberLoan: '2001',
         namaKreditur: 'Bank A',
-        nomorPerjanjianKredit: 'PK-1',
+        nomorPerjanjianKredit: '3001',
         plafon: 2_500_000,
         slotKode: 'A-1',
       }),

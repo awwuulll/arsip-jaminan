@@ -10,14 +10,14 @@
         }
       </p>
     </div>
-    <a matButton="outlined" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
+    <a class="btn-back" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
       <mat-icon>arrow_back</mat-icon>
       Kembali
     </a>
   </div>
 
   @if (!slotsLoading() && !isEditMode() && availableLaciCount() === 0) {
-    <div class="m3-callout">
+    <div class="m3-callout callout-v2">
       <div class="m3-callout-body">
         <mat-icon>warning</mat-icon>
         <span>
@@ -30,7 +30,7 @@
           }
         </span>
       </div>
-      <a matButton="tonal" routerLink="/slots">
+      <a class="callout-action" routerLink="/slots">
         <mat-icon>inventory_2</mat-icon>
         Kelola Filing Cabinet
       </a>
@@ -42,53 +42,69 @@
       <div class="section-header">
         <div>
           <h2 class="section-title">1. Data Nasabah (CIF)</h2>
-          <p class="muted-text section-desc">
+          <p class="section-desc">
             Ketik nomor CIF baru atau pilih CIF yang sudah pernah tercatat.
           </p>
         </div>
       </div>
 
-      <div class="row">
-        <mat-form-field>
-          <mat-label>CIF</mat-label>
-          <input
-            matInput
-            formControlName="cif"
-            [matAutocomplete]="cifAuto"
-            aria-label="Nomor CIF"
-          />
-          <mat-autocomplete
-            #cifAuto="matAutocomplete"
-            (optionSelected)="onSelectCif($event.option.value)"
-          >
-            @for (c of filteredCifs(); track c.cif) {
-              <mat-option [value]="c.cif">
-                <strong>{{ c.cif }}</strong>
-                @if (c.nama && c.nama !== c.cif) {
-                  <span> — {{ c.nama }}</span>
-                }
-              </mat-option>
+      <div class="row-2">
+        <div class="v2-field">
+          <label class="v2-label" for="input-cif">CIF <span class="star">*</span></label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-cif"
+              matInput
+              placeholder="Masukkan Nomor CIF"
+              formControlName="cif"
+              [matAutocomplete]="cifAuto"
+              inputmode="numeric"
+              (input)="onNumericInput('cif', $event)"
+              aria-label="Nomor CIF"
+            />
+            <mat-autocomplete
+              #cifAuto="matAutocomplete"
+              (optionSelected)="onSelectCif($event.option.value)"
+            >
+              @for (c of filteredCifs(); track c.cif) {
+                <mat-option [value]="c.cif">
+                  <strong>{{ c.cif }}</strong>
+                  @if (c.nama && c.nama !== c.cif) {
+                    <span> — {{ c.nama }}</span>
+                  }
+                </mat-option>
+              }
+            </mat-autocomplete>
+            @if (matchedCif(); as found) {
+              <mat-hint>CIF terdaftar: {{ found.nama }}</mat-hint>
+            } @else {
+              <mat-hint>CIF baru akan dibuat otomatis saat berkas disimpan</mat-hint>
             }
-          </mat-autocomplete>
-          @if (matchedCif(); as found) {
-            <mat-hint>CIF terdaftar: {{ found.nama }}</mat-hint>
-          } @else {
-            <mat-hint>CIF baru akan dibuat otomatis saat berkas disimpan</mat-hint>
-          }
-          @if (form.controls.cif.hasError('required')) {
-            <mat-error>Nomor CIF wajib diisi</mat-error>
-          }
-        </mat-form-field>
+            @if (form.controls.cif.hasError('required')) {
+              <mat-error>Nomor CIF wajib diisi</mat-error>
+            } @else if (form.controls.cif.hasError('numericOnly')) {
+              <mat-error>Nomor CIF hanya boleh berisi angka</mat-error>
+            }
+          </mat-form-field>
+        </div>
 
-        <mat-form-field>
-          <mat-label>Nama Customer (untuk CIF baru)</mat-label>
-          <input matInput formControlName="namaCustomer" aria-label="Nama Customer" />
-          @if (matchedCif(); as found) {
-            <mat-hint>Nama CIF tersimpan ({{ found.nama }}) tetap dipertahankan</mat-hint>
-          } @else {
-            <mat-hint>Opsional; jika kosong akan diisi nomor CIF</mat-hint>
-          }
-        </mat-form-field>
+        <div class="v2-field">
+          <label class="v2-label" for="input-nama-customer">
+            Nama Customer <span class="star">*</span>
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-nama-customer"
+              matInput
+              placeholder="Nama Lengkap Customer"
+              formControlName="namaCustomer"
+              aria-label="Nama Customer"
+            />
+            @if (form.controls.namaCustomer.hasError('required')) {
+              <mat-error>Nama customer wajib diisi</mat-error>
+            }
+          </mat-form-field>
+        </div>
       </div>
     </section>
 
@@ -96,125 +112,191 @@
       <div class="section-header">
         <div>
           <h2 class="section-title">2. Data Pinjaman &amp; Lokasi Rak</h2>
-          <p class="muted-text section-desc">Informasi perjanjian kredit dan slot arsip fisik.</p>
+          <p class="section-desc">Informasi perjanjian kredit dan slot arsip fisik.</p>
         </div>
       </div>
 
-      <div class="row">
-        <mat-form-field>
-          <mat-label>Nomor Pinjaman</mat-label>
-          <input matInput formControlName="numberLoan" aria-label="Nomor Pinjaman" />
-          @if (form.controls.numberLoan.hasError('required')) {
-            <mat-error>Nomor pinjaman wajib diisi</mat-error>
-          }
-        </mat-form-field>
+      <div class="row-2">
+        <div class="v2-field">
+          <label class="v2-label" for="input-number-loan">
+            Nomor Pinjaman <span class="star">*</span>
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-number-loan"
+              matInput
+              placeholder="Nomor Pinjaman"
+              formControlName="numberLoan"
+              inputmode="numeric"
+              (input)="onNumericInput('numberLoan', $event)"
+              aria-label="Nomor Pinjaman"
+            />
+            @if (form.controls.numberLoan.hasError('required')) {
+              <mat-error>Nomor pinjaman wajib diisi</mat-error>
+            } @else if (form.controls.numberLoan.hasError('numericOnly')) {
+              <mat-error>Nomor pinjaman hanya boleh berisi angka</mat-error>
+            }
+          </mat-form-field>
+        </div>
 
-        <mat-form-field>
-          <mat-label>Nama Kreditur</mat-label>
-          <input matInput formControlName="namaKreditur" aria-label="Nama Kreditur" />
-          @if (form.controls.namaKreditur.hasError('required')) {
-            <mat-error>Nama kreditur wajib diisi</mat-error>
-          }
-        </mat-form-field>
+        <div class="v2-field">
+          <label class="v2-label" for="input-nama-kreditur">
+            Nama Kreditur <span class="star">*</span>
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-nama-kreditur"
+              matInput
+              placeholder="Nama Kreditur"
+              formControlName="namaKreditur"
+              (input)="onAlphabeticInput('namaKreditur', $event)"
+              aria-label="Nama Kreditur"
+            />
+            @if (form.controls.namaKreditur.hasError('required')) {
+              <mat-error>Nama kreditur wajib diisi</mat-error>
+            } @else if (form.controls.namaKreditur.hasError('alphabeticOnly')) {
+              <mat-error>Nama kreditur hanya boleh berisi huruf</mat-error>
+            }
+          </mat-form-field>
+        </div>
       </div>
 
-      <div class="row">
-        <mat-form-field>
-          <mat-label>Tanggal Perjanjian</mat-label>
-          <input
-            matInput
-            [matDatepicker]="dp1"
-            formControlName="tanggalPerjanjianKredit"
-            aria-label="Tanggal Perjanjian"
-          />
-          <mat-datepicker-toggle matIconSuffix [for]="dp1" />
-          <mat-datepicker #dp1 />
-          @if (form.controls.tanggalPerjanjianKredit.hasError('required')) {
-            <mat-error>Tanggal perjanjian wajib diisi</mat-error>
-          } @else if (form.controls.tanggalPerjanjianKredit.hasError('invalidDate')) {
-            <mat-error>Format tanggal tidak valid</mat-error>
-          }
-        </mat-form-field>
+      <div class="row-2">
+        <div class="v2-field">
+          <label class="v2-label" for="input-tanggal-perjanjian">
+            Tanggal Perjanjian <span class="star">*</span>
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-tanggal-perjanjian"
+              matInput
+              [matDatepicker]="dp1"
+              formControlName="tanggalPerjanjianKredit"
+              aria-label="Tanggal Perjanjian"
+            />
+            <mat-datepicker-toggle matIconSuffix [for]="dp1" />
+            <mat-datepicker #dp1 />
+            @if (form.controls.tanggalPerjanjianKredit.hasError('required')) {
+              <mat-error>Tanggal perjanjian wajib diisi</mat-error>
+            } @else if (form.controls.tanggalPerjanjianKredit.hasError('invalidDate')) {
+              <mat-error>Format tanggal tidak valid</mat-error>
+            }
+          </mat-form-field>
+        </div>
 
-        <mat-form-field>
-          <mat-label>Nomor Perjanjian</mat-label>
-          <input matInput formControlName="nomorPerjanjianKredit" aria-label="Nomor Perjanjian" />
-          @if (form.controls.nomorPerjanjianKredit.hasError('required')) {
-            <mat-error>Nomor perjanjian wajib diisi</mat-error>
-          }
-        </mat-form-field>
+        <div class="v2-field">
+          <label class="v2-label" for="input-nomor-perjanjian">
+            Nomor Perjanjian <span class="star">*</span>
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-nomor-perjanjian"
+              matInput
+              placeholder="Nomor Perjanjian"
+              formControlName="nomorPerjanjianKredit"
+              inputmode="numeric"
+              (input)="onNumericInput('nomorPerjanjianKredit', $event)"
+              aria-label="Nomor Perjanjian"
+            />
+            @if (form.controls.nomorPerjanjianKredit.hasError('required')) {
+              <mat-error>Nomor perjanjian wajib diisi</mat-error>
+            } @else if (form.controls.nomorPerjanjianKredit.hasError('numericOnly')) {
+              <mat-error>Nomor perjanjian hanya boleh berisi angka</mat-error>
+            }
+          </mat-form-field>
+        </div>
       </div>
 
-      <div class="row">
-        <mat-form-field>
-          <mat-label>Plafon (Rp)</mat-label>
-          <input matInput type="number" min="1" formControlName="plafon" aria-label="Plafon (Rp)" />
-          @if (plafonPreview(); as amount) {
-            <mat-hint>Terbaca: {{ amount | currency: 'IDR' : 'symbol' : '1.0-0' }}</mat-hint>
-          }
-          @if (form.controls.plafon.hasError('required') || form.controls.plafon.hasError('min')) {
-            <mat-error>Plafon harus lebih dari Rp 0</mat-error>
-          }
-        </mat-form-field>
+      <div class="row-2">
+        <div class="v2-field">
+          <label class="v2-label" for="input-plafon">Plafon (Rp) <span class="star">*</span></label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
+            <input
+              id="input-plafon"
+              matInput
+              type="number"
+              min="1"
+              placeholder="0"
+              formControlName="plafon"
+              aria-label="Plafon (Rp)"
+            />
+            @if (plafonPreview(); as amount) {
+              <mat-hint>Terbaca: {{ amount | currency: 'IDR' : 'symbol' : '1.0-0' }}</mat-hint>
+            }
+            @if (form.controls.plafon.hasError('required') || form.controls.plafon.hasError('min')) {
+              <mat-error>Plafon harus lebih dari Rp 0</mat-error>
+            }
+          </mat-form-field>
+        </div>
 
         @if (isEditMode() && editingStatus() === 'LUNAS') {
-          <mat-form-field>
-            <mat-label>Lokasi Penyimpanan</mat-label>
-            <input matInput value="Pinjaman sudah LUNAS (tidak menempati laci)" disabled />
-            <mat-hint>Slot sebelumnya telah dikosongkan otomatis saat pelunasan</mat-hint>
-          </mat-form-field>
+          <div class="v2-field">
+            <label class="v2-label">Lokasi Penyimpanan</label>
+            <mat-form-field class="v2-mat-field" appearance="outline">
+              <input matInput value="Pinjaman sudah LUNAS (tidak menempati laci)" disabled />
+              <mat-hint>Slot sebelumnya telah dikosongkan otomatis saat pelunasan</mat-hint>
+            </mat-form-field>
+          </div>
         } @else {
-          <mat-form-field>
-            <mat-label>Laci Penyimpanan (Filing Cabinet)</mat-label>
-            <mat-select
-              [value]="selectedLaci()"
-              (selectionChange)="onSelectLaci($event.value)"
-              [required]="true"
-            >
-              @for (cab of cabinetOptions(); track cab.kabinet) {
-                <mat-optgroup [label]="cab.title">
-                  @for (laci of cab.laciList; track laci.laci) {
-                    <mat-option [value]="laci.laci" [disabled]="laci.isFull">
-                      {{ laci.label }} — {{ laci.occupiedCount }}/{{ laci.capacity }} berkas
-                      @if (laci.laci === originalLaci() && isEditMode()) {
-                        (lokasi saat ini)
-                      } @else if (laci.isFull) {
-                        (PENUH)
-                      } @else {
-                        (sisa {{ laci.emptyCount }})
-                      }
-                    </mat-option>
-                  }
-                </mat-optgroup>
-              }
-            </mat-select>
-            @if (selectedLaciSummary(); as sel) {
-              <mat-hint>
-                @if (isEditMode() && sel.laci === originalLaci()) {
-                  Tetap di posisi saat ini: <strong>{{ form.controls.slotKode.value }}</strong>
-                } @else {
-                  Otomatis disimpan di posisi <strong>{{ form.controls.slotKode.value }}</strong>
-                  ({{ sel.occupiedCount }}/{{ sel.capacity }} terisi, sisa {{ sel.emptyCount }})
+          <div class="v2-field">
+            <label class="v2-label">
+              Laci Penyimpanan (Filing Cabinet) <span class="star">*</span>
+            </label>
+            <mat-form-field class="v2-mat-field" appearance="outline">
+              <mat-select
+                placeholder="Pilih Rak/Laci"
+                [value]="selectedLaci()"
+                (selectionChange)="onSelectLaci($event.value)"
+                [required]="true"
+              >
+                @for (cab of cabinetOptions(); track cab.kabinet) {
+                  <mat-optgroup [label]="cab.title">
+                    @for (laci of cab.laciList; track laci.laci) {
+                      <mat-option [value]="laci.laci" [disabled]="laci.isFull">
+                        {{ laci.label }} — {{ laci.occupiedCount }}/{{ laci.capacity }} berkas
+                        @if (laci.laci === originalLaci() && isEditMode()) {
+                          (lokasi saat ini)
+                        } @else if (laci.isFull) {
+                          (PENUH)
+                        } @else {
+                          (sisa {{ laci.emptyCount }})
+                        }
+                      </mat-option>
+                    }
+                  </mat-optgroup>
                 }
-              </mat-hint>
-            } @else {
-              <mat-hint>
-                {{ availableLaciCount() }} dari {{ laciSummaries().length }} laci tersedia (laci
-                penuh tidak dapat dipilih)
-              </mat-hint>
-            }
-            @if (form.controls.slotKode.hasError('required') && form.controls.slotKode.touched) {
-              <mat-error>Pilih laci penyimpanan</mat-error>
-            }
-          </mat-form-field>
+              </mat-select>
+              @if (selectedLaciSummary(); as sel) {
+                <mat-hint>
+                  @if (isEditMode() && sel.laci === originalLaci()) {
+                    Tetap di posisi saat ini: <strong>{{ form.controls.slotKode.value }}</strong>
+                  } @else {
+                    Otomatis disimpan di posisi <strong>{{ form.controls.slotKode.value }}</strong>
+                    ({{ sel.occupiedCount }}/{{ sel.capacity }} terisi, sisa {{ sel.emptyCount }})
+                  }
+                </mat-hint>
+              } @else {
+                <mat-hint>
+                  {{ availableLaciCount() }} dari {{ laciSummaries().length }} laci tersedia (laci
+                  penuh tidak dapat dipilih)
+                </mat-hint>
+              }
+              @if (form.controls.slotKode.hasError('required') && form.controls.slotKode.touched) {
+                <mat-error>Pilih laci penyimpanan</mat-error>
+              }
+            </mat-form-field>
+          </div>
         }
       </div>
 
       @if (isEditMode()) {
-        <div class="row">
-          <mat-form-field>
-            <mat-label>Catatan / Alasan Perubahan (opsional)</mat-label>
+        <div class="v2-field">
+          <label class="v2-label" for="input-reason">
+            Catatan / Alasan Perubahan (opsional)
+          </label>
+          <mat-form-field class="v2-mat-field" appearance="outline">
             <input
+              id="input-reason"
               matInput
               formControlName="reason"
               placeholder="Mis. Pindah laci karena penataan ulang atau koreksi nomor SK"
@@ -230,12 +312,13 @@
       <div class="section-header">
         <div>
           <h2 class="section-title">3. Dokumen Jaminan ({{ jaminanArray.length }})</h2>
-          <p class="muted-text section-desc">
+          <p class="section-desc">
             Tambahkan seluruh SK jaminan yang disimpan dalam berkas pinjaman ini.
           </p>
         </div>
-        <button type="button" matButton="tonal" (click)="addJaminan()">
-          <mat-icon>add</mat-icon> Tambah Jaminan
+        <button type="button" class="btn-outline-sm" (click)="addJaminan()">
+          <mat-icon>add</mat-icon>
+          Tambah Jaminan
         </button>
       </div>
 
@@ -246,67 +329,79 @@
               <span class="jaminan-badge">Jaminan #{{ $index + 1 }}</span>
               <button
                 type="button"
-                matIconButton
+                class="btn-trash"
                 aria-label="Hapus jaminan"
                 matTooltip="Hapus jaminan"
                 [disabled]="jaminanArray.length === 1"
                 (click)="removeJaminan($index)"
               >
-                <mat-icon>delete</mat-icon>
+                <mat-icon>delete_outline</mat-icon>
               </button>
             </div>
 
-            <div class="row">
-              <mat-form-field>
-                <mat-label>Jenis</mat-label>
-                <mat-select formControlName="jenis">
-                  @for (j of jenisJaminanList; track j) {
-                    <mat-option [value]="j">{{ j }}</mat-option>
+            <div class="row-4">
+              <div class="v2-field">
+                <label class="v2-label">Jenis <span class="star">*</span></label>
+                <mat-form-field class="v2-mat-field" appearance="outline">
+                  <mat-select formControlName="jenis">
+                    @for (j of jenisJaminanList; track j) {
+                      <mat-option [value]="j">{{ j }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              </div>
+
+              <div class="v2-field">
+                <label class="v2-label">Nama <span class="star">*</span></label>
+                <mat-form-field class="v2-mat-field" appearance="outline">
+                  <input matInput placeholder="Nama" formControlName="nama" aria-label="Nama" />
+                  @if (ctrl.get('nama')?.hasError('required')) {
+                    <mat-error>Nama jaminan wajib diisi</mat-error>
                   }
-                </mat-select>
-              </mat-form-field>
+                </mat-form-field>
+              </div>
 
-              <mat-form-field>
-                <mat-label>Nama</mat-label>
-                <input matInput formControlName="nama" aria-label="Nama" />
-                @if (ctrl.get('nama')?.hasError('required')) {
-                  <mat-error>Nama jaminan wajib diisi</mat-error>
-                }
-              </mat-form-field>
-
-              <mat-form-field>
-                <mat-label>Nomor</mat-label>
-                <input matInput formControlName="nomor" aria-label="Nomor" />
-                @if (ctrl.get('nomor')?.hasError('required')) {
-                  <mat-error>Nomor jaminan wajib diisi</mat-error>
-                }
-              </mat-form-field>
-
-              <mat-form-field>
-                <mat-label>Tanggal SK</mat-label>
-                <input
-                  matInput
-                  [matDatepicker]="dpJ"
-                  formControlName="tanggalSk"
-                  aria-label="Tanggal SK"
-                />
-                <mat-datepicker-toggle matIconSuffix [for]="dpJ" />
-                <mat-datepicker #dpJ />
-                @if (ctrl.get('tanggalSk')?.hasError('required')) {
-                  <mat-error>Tanggal SK wajib diisi</mat-error>
-                } @else if (ctrl.get('tanggalSk')?.hasError('invalidDate')) {
-                  <mat-error>Tanggal tidak valid</mat-error>
-                }
-              </mat-form-field>
-
-              <mat-form-field>
-                <mat-label>Asli/Copy</mat-label>
-                <mat-select formControlName="jenisBerkas">
-                  @for (b of jenisBerkasList; track b) {
-                    <mat-option [value]="b">{{ b }}</mat-option>
+              <div class="v2-field">
+                <label class="v2-label">Nomor <span class="star">*</span></label>
+                <mat-form-field class="v2-mat-field" appearance="outline">
+                  <input matInput placeholder="Nomor" formControlName="nomor" aria-label="Nomor" />
+                  @if (ctrl.get('nomor')?.hasError('required')) {
+                    <mat-error>Nomor jaminan wajib diisi</mat-error>
                   }
-                </mat-select>
-              </mat-form-field>
+                </mat-form-field>
+              </div>
+
+              <div class="v2-field">
+                <label class="v2-label">Tanggal SK <span class="star">*</span></label>
+                <mat-form-field class="v2-mat-field" appearance="outline">
+                  <input
+                    matInput
+                    [matDatepicker]="dpJ"
+                    formControlName="tanggalSk"
+                    aria-label="Tanggal SK"
+                  />
+                  <mat-datepicker-toggle matIconSuffix [for]="dpJ" />
+                  <mat-datepicker #dpJ />
+                  @if (ctrl.get('tanggalSk')?.hasError('required')) {
+                    <mat-error>Tanggal SK wajib diisi</mat-error>
+                  } @else if (ctrl.get('tanggalSk')?.hasError('invalidDate')) {
+                    <mat-error>Tanggal tidak valid</mat-error>
+                  }
+                </mat-form-field>
+              </div>
+            </div>
+
+            <div class="jaminan-extra-row">
+              <div class="v2-field">
+                <label class="v2-label">Asli/Copy <span class="star">*</span></label>
+                <mat-form-field class="v2-mat-field" appearance="outline">
+                  <mat-select formControlName="jenisBerkas">
+                    @for (b of jenisBerkasList; track b) {
+                      <mat-option [value]="b">{{ b }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              </div>
             </div>
           </div>
         }
@@ -317,10 +412,10 @@
       @if (saving()) {
         <mat-progress-bar mode="indeterminate" class="save-progress" />
       }
-      <a matButton="outlined" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
+      <a class="btn-cancel" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
         Batal
       </a>
-      <button matButton="filled" type="submit" [disabled]="saving()">
+      <button class="btn-submit" type="submit" [disabled]="saving() || form.invalid">
         <mat-icon>check_circle</mat-icon>
         {{
           saving()

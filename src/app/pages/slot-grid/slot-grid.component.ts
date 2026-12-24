@@ -14,6 +14,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
+import { EditLaciCapacityDialogComponent } from '../../components/edit-laci-capacity-dialog/edit-laci-capacity-dialog.component';
 import {
   CAPACITY_PER_LACI,
   LACI_PER_CABINET,
@@ -108,52 +109,65 @@ interface KabinetGroup {
           </div>
         </div>
         <div class="add-bar">
-          <mat-form-field class="field-kabinet">
-            <mat-label>Nama Filing Cabinet</mat-label>
-            <input
-              matInput
-              [(ngModel)]="newKabinet"
-              placeholder="FC1"
-              aria-label="Nama Filing Cabinet Baru"
-            />
-            <mat-hint>Contoh: FC1, FC2, atau KABINET-A</mat-hint>
-          </mat-form-field>
+          <div class="v2-field field-kabinet">
+            <label class="v2-label" for="input-kabinet">Nama Filing Cabinet</label>
+            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+              <input
+                id="input-kabinet"
+                matInput
+                [(ngModel)]="newKabinet"
+                placeholder="FC1"
+                aria-label="Nama Filing Cabinet Baru"
+              />
+              <mat-hint>Contoh: FC1, FC2, atau KABINET-A</mat-hint>
+            </mat-form-field>
+          </div>
 
-          <mat-form-field class="field-num">
-            <mat-label>Jumlah Laci</mat-label>
-            <input
-              matInput
-              type="number"
-              min="1"
-              [max]="maxLaciPerCabinet"
-              [(ngModel)]="newLaciCount"
-              aria-label="Jumlah Laci"
-            />
-            <mat-hint>1–{{ maxLaciPerCabinet }} laci</mat-hint>
-          </mat-form-field>
+          <div class="v2-field field-num">
+            <label class="v2-label" for="input-laci">Jumlah Laci</label>
+            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+              <input
+                id="input-laci"
+                matInput
+                type="number"
+                min="1"
+                [max]="maxLaciPerCabinet"
+                [(ngModel)]="newLaciCount"
+                aria-label="Jumlah Laci"
+              />
+              <mat-hint>1–{{ maxLaciPerCabinet }} laci</mat-hint>
+            </mat-form-field>
+          </div>
 
-          <mat-form-field class="field-num">
-            <mat-label>Kapasitas / Laci</mat-label>
-            <input
-              matInput
-              type="number"
-              min="1"
-              [max]="maxCapacityPerLaci"
-              [(ngModel)]="newCapacityPerLaci"
-              aria-label="Kapasitas per Laci"
-            />
-            <mat-hint>1–{{ maxCapacityPerLaci }} berkas</mat-hint>
-          </mat-form-field>
+          <div class="v2-field field-num">
+            <label class="v2-label" for="input-kapasitas">Kapasitas / Laci</label>
+            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+              <input
+                id="input-kapasitas"
+                matInput
+                type="number"
+                min="1"
+                [max]="maxCapacityPerLaci"
+                [(ngModel)]="newCapacityPerLaci"
+                aria-label="Kapasitas per Laci"
+              />
+              <mat-hint>1–{{ maxCapacityPerLaci }} berkas</mat-hint>
+            </mat-form-field>
+          </div>
 
-          <button matButton="filled" type="button" [disabled]="busy()" (click)="tambahKabinet()">
-            <mat-icon>inventory_2</mat-icon>
-            Tambah ({{ previewLaciCount() }} Laci × {{ previewCapacity() }})
-          </button>
+          <div class="add-submit-wrap">
+            <button class="btn-add-kabinet" type="button" [disabled]="busy()" (click)="tambahKabinet()">
+              <mat-icon>inventory_2</mat-icon>
+              <span>Tambah ({{ previewLaciCount() }} Laci × {{ previewCapacity() }})</span>
+            </button>
+          </div>
         </div>
         @if (previewTotal() > 0) {
-          <p class="muted-text total-preview">
-            Total yang akan dibuat: <strong>{{ previewTotal() }} posisi berkas</strong>
-          </p>
+          <div class="total-preview-row">
+            <span class="total-preview">
+              Total yang akan dibuat: <strong>{{ previewTotal() }} posisi berkas</strong>
+            </span>
+          </div>
         }
       </section>
 
@@ -396,6 +410,18 @@ interface KabinetGroup {
                           <button
                             matIconButton
                             type="button"
+                            class="edit-btn"
+                            [disabled]="busy()"
+                            [attr.aria-label]="'Ubah kapasitas ' + group.label"
+                            matTooltip="Ubah kapasitas laci"
+                            (click)="editKapasitasLaci(group)"
+                          >
+                            <mat-icon>tune</mat-icon>
+                          </button>
+
+                          <button
+                            matIconButton
+                            type="button"
                             class="delete-btn"
                             [disabled]="busy() || group.occupiedCount > 0"
                             [attr.aria-label]="'Hapus ' + group.label"
@@ -501,35 +527,88 @@ interface KabinetGroup {
   styles: [
     `
       .add-card {
-        padding: 20px;
+        padding: 24px;
         margin-bottom: 20px;
       }
       .add-header .section-title {
         margin: 0;
       }
       .add-desc {
-        margin: 4px 0 14px;
-        font: var(--mat-sys-body-small);
+        margin: 4px 0 18px;
+        font-size: 0.8rem;
+        line-height: 1.45;
       }
       .add-bar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 14px;
-        align-items: flex-start;
+        display: grid;
+        grid-template-columns: minmax(220px, 1.4fr) minmax(130px, 0.8fr) minmax(130px, 0.8fr) auto;
+        gap: 16px;
+        align-items: start;
       }
-      .field-kabinet {
-        flex: 1 1 200px;
-        max-width: 240px;
+      .add-submit-wrap {
+        padding-top: 20px;
       }
-      .field-num {
-        flex: 0 1 140px;
+      .btn-add-kabinet {
+        height: 40px;
+        padding: 0 18px;
+        border: none;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 0.85rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        white-space: nowrap;
+        cursor: pointer;
       }
-      .add-bar button {
-        margin-top: 6px;
+      .btn-add-kabinet mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+      }
+      .btn-add-kabinet:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+      .btn-add-kabinet:disabled {
+        background: #e2e8f0;
+        color: #94a3b8;
+        cursor: not-allowed;
+      }
+      .total-preview-row {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
       }
       .total-preview {
-        margin: 6px 0 0;
-        font: var(--mat-sys-body-small);
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--ink-muted);
+      }
+      .total-preview strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      @media (max-width: 900px) {
+        .add-bar {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .field-kabinet,
+        .add-submit-wrap {
+          grid-column: 1 / -1;
+        }
+        .add-submit-wrap {
+          padding-top: 0;
+        }
+        .btn-add-kabinet {
+          width: 100%;
+        }
+      }
+      @media (max-width: 520px) {
+        .add-bar {
+          grid-template-columns: 1fr;
+        }
       }
       .search-toolbar {
         display: flex;
@@ -666,6 +745,13 @@ interface KabinetGroup {
       .kabinet-meta {
         font: var(--mat-sys-body-small);
         color: var(--mat-sys-on-surface-variant);
+      }
+      .edit-btn {
+        color: var(--ink-muted);
+      }
+      .edit-btn:hover:not([disabled]) {
+        color: var(--accent);
+        background: var(--accent-soft);
       }
       .delete-btn {
         color: var(--mat-sys-error);
@@ -1073,6 +1159,48 @@ export class SlotGridComponent implements OnInit {
       this.suggestNextKabinet(kabinet);
     } catch (error: unknown) {
       this.snack.open(errorMessage(error, 'Gagal menambah Filing Cabinet.'), 'OK', {
+        duration: 5000,
+      });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async editKapasitasLaci(group: LaciGroup) {
+    if (this.busy()) return;
+    const newCapacity = await firstValueFrom(
+      this.dialog
+        .open(EditLaciCapacityDialogComponent, {
+          width: '440px',
+          maxWidth: '94vw',
+          data: {
+            laci: group.laci,
+            label: group.label,
+            currentCapacity: group.capacity,
+            occupiedCount: group.occupiedCount,
+          },
+        })
+        .afterClosed(),
+    );
+    if (newCapacity === undefined || newCapacity === group.capacity) return;
+
+    this.busy.set(true);
+    try {
+      const res = await this.slotSvc.resizeLaci(group.laci, newCapacity);
+      await this.refresh();
+      const diffText =
+        res.added > 0
+          ? `+${res.added} posisi kosong`
+          : res.removed > 0
+            ? `-${res.removed} posisi kosong`
+            : 'tidak ada perubahan';
+      this.snack.open(
+        `Kapasitas ${group.label} diubah dari ${res.previous} menjadi ${res.current} berkas (${diffText}).`,
+        'OK',
+        { duration: 4000 },
+      );
+    } catch (error: unknown) {
+      this.snack.open(errorMessage(error, 'Gagal mengubah kapasitas laci.'), 'OK', {
         duration: 5000,
       });
     } finally {

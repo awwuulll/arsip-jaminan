@@ -222,6 +222,84 @@ export class SlotService {
     });
   }
 
+  /**
+   * Ubah kapasitas satu laci secara aman (tambah atau kurangi posisi KOSONG)
+   * tanpa mengganggu berkas aktif. Cocok saat ketebalan fisik berkas berbeda-beda.
+   */
+  async resizeLaci(
+    laci: string,
+    newCapacity: number,
+  ): Promise<{ previous: number; current: number; added: number; removed: number }> {
+    const normalizedLaci = laci.trim();
+    if (!normalizedLaci) {
+      throw new Error('Nama laci wajib diisi.');
+    }
+    if (
+      !Number.isInteger(newCapacity) ||
+      newCapacity < 1 ||
+      newCapacity > MAX_CAPACITY_PER_LACI
+    ) {
+      throw new Error(
+        `Kapasitas laci harus bilangan bulat antara 1 sampai ${MAX_CAPACITY_PER_LACI} berkas.`,
+      );
+    }
+
+    return db.transaction('rw', db.slots, async () => {
+      const slots = await db.slots.where('laci').equals(normalizedLaci).toArray();
+      if (slots.length === 0) {
+        throw new Error(`Laci ${normalizedLaci} tidak ditemukan.`);
+      }
+
+      const previous = slots.length;
+      if (newCapacity === previous) {
+        return { previous, current: previous, added: 0, removed: 0 };
+      }
+
+      if (newCapacity > previous) {
+        const diff = newCapacity - previous;
+        const kabinet = slots[0].kabinet;
+        let nextRak = Math.max(...slots.map((s) => s.rak), 0) + 1;
+        const existingKeys = new Set(slots.map((s) => s.kode));
+        const toAdd: Slot[] = [];
+
+        while (toAdd.length < diff) {
+          const kode = `${normalizedLaci}-${nextRak}`;
+          if (!existingKeys.has(kode) && !(await db.slots.get(kode))) {
+            toAdd.push({
+              kode,
+              ...(kabinet ? { kabinet } : {}),
+              laci: normalizedLaci,
+              rak: nextRak,
+              status: 'KOSONG',
+            });
+            existingKeys.add(kode);
+          }
+          nextRak++;
+        }
+
+        await db.slots.bulkAdd(toAdd);
+        return { previous, current: previous + toAdd.length, added: toAdd.length, removed: 0 };
+      }
+
+      // Mengecilkan kapasitas: hapus posisi KOSONG dari urutan rak tertinggi
+      const occupied = slots.filter((s) => s.status === 'TERISI');
+      if (newCapacity < occupied.length) {
+        throw new Error(
+          `Tidak dapat mengecilkan kapasitas menjadi ${newCapacity} karena masih ada ${occupied.length} berkas aktif di laci ${normalizedLaci}.`,
+        );
+      }
+
+      const removeCount = previous - newCapacity;
+      const toRemove = slots
+        .filter((s) => s.status === 'KOSONG')
+        .sort((a, b) => b.rak - a.rak)
+        .slice(0, removeCount);
+
+      await db.slots.bulkDelete(toRemove.map((s) => s.kode));
+      return { previous, current: newCapacity, added: 0, removed: toRemove.length };
+    });
+  }
+
   /** Hapus seluruh slot dalam satu laci bila tidak ada berkas aktif di dalamnya. */
   async deleteLaci(laci: string): Promise<number> {
     const normalizedLaci = laci.trim();

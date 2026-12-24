@@ -9,6 +9,24 @@ export function notBlankValidator(control: AbstractControl): ValidationErrors | 
   return null;
 }
 
+/** Memastikan nilai teks hanya berisi angka (0-9). */
+export function numericOnlyValidator(control: AbstractControl): ValidationErrors | null {
+  const value: unknown = control.value;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? null : { numericOnly: true };
+}
+
+/** Memastikan nilai teks hanya berisi huruf alfabet dan spasi. */
+export function alphabeticOnlyValidator(control: AbstractControl): ValidationErrors | null {
+  const value: unknown = control.value;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return /^[A-Za-z\s]+$/.test(trimmed) ? null : { alphabeticOnly: true };
+}
+
 /** Memastikan nilai kontrol tanggal adalah objek Date atau string tanggal yang valid. */
 export function validDateValidator(control: AbstractControl): ValidationErrors | null {
   const value: unknown = control.value;

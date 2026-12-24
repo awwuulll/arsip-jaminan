@@ -25,7 +25,13 @@ import {
   compareNatural,
 } from '../../services/slot.service';
 import { errorMessage } from '../../utils/error-message';
-import { notBlankValidator, toValidDate, validDateValidator } from '../../utils/validators';
+import {
+  alphabeticOnlyValidator,
+  notBlankValidator,
+  numericOnlyValidator,
+  toValidDate,
+  validDateValidator,
+} from '../../utils/validators';
 
 interface CabinetOptionGroup {
   kabinet: string;
@@ -45,7 +51,10 @@ interface JaminanFormValue {
   selector: 'app-loan-form',
   providers: [
     provideNativeDateAdapter(),
-    { provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { appearance: 'outline' } },
+    {
+      provide: MAT_FORM_FIELD_DEFAULT_OPTIONS,
+      useValue: { appearance: 'outline', subscriptSizing: 'dynamic' },
+    },
   ],
   imports: [
     CurrencyPipe,
@@ -91,12 +100,12 @@ export class LoanFormComponent implements OnInit {
   saving = signal(false);
 
   form = this.fb.group({
-    cif: ['', [Validators.required, notBlankValidator]],
-    namaCustomer: [''],
-    numberLoan: ['', [Validators.required, notBlankValidator]],
-    namaKreditur: ['', [Validators.required, notBlankValidator]],
+    cif: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
+    namaCustomer: ['', [Validators.required, notBlankValidator]],
+    numberLoan: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
+    namaKreditur: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
     tanggalPerjanjianKredit: [new Date(), [Validators.required, validDateValidator]],
-    nomorPerjanjianKredit: ['', [Validators.required, notBlankValidator]],
+    nomorPerjanjianKredit: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
     plafon: [0, [Validators.required, Validators.min(1)]],
     slotKode: ['', Validators.required],
     reason: [''],
@@ -307,6 +316,24 @@ export class LoanFormComponent implements OnInit {
     const found = this.existingCifs().find((c) => c.cif === cifCode);
     if (found) {
       this.form.controls.namaCustomer.setValue(found.nama);
+    }
+  }
+
+  onNumericInput(controlName: 'cif' | 'numberLoan' | 'nomorPerjanjianKredit', event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const sanitized = input.value.replace(/\D+/g, '');
+    if (input.value !== sanitized) {
+      input.value = sanitized;
+      this.form.controls[controlName].setValue(sanitized);
+    }
+  }
+
+  onAlphabeticInput(controlName: 'namaKreditur', event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const sanitized = input.value.replace(/[^A-Za-z\s]+/g, '');
+    if (input.value !== sanitized) {
+      input.value = sanitized;
+      this.form.controls[controlName].setValue(sanitized);
     }
   }
 
