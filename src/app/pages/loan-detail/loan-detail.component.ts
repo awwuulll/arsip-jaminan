@@ -1,6 +1,6 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -8,9 +8,23 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
-import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
+import {
+  ReasonDialogComponent,
+  ReasonDialogResult,
+} from '../../components/reason-dialog/reason-dialog.component';
+import { AuditAction, AuditLog } from '../../models';
+import { AuditService } from '../../services/audit.service';
 import { LoanDetail, LoanService } from '../../services/loan.service';
+import { formatLaciLabel, resolveKabinet } from '../../services/slot.service';
 import { errorMessage } from '../../utils/error-message';
+
+const ACTION_LABELS: Record<AuditAction, string> = {
+  INPUT: 'Input Berkas',
+  EDIT: 'Edit Data',
+  PINDAH_LACI: 'Pindah Laci',
+  LUNAS: 'Pelunasan',
+  HAPUS: 'Hapus Berkas',
+};
 
 @Component({
   selector: 'app-loan-detail',
@@ -27,24 +41,79 @@ import { errorMessage } from '../../utils/error-message';
   ],
   template: `
     <div class="page-shell">
-      <a matButton="text" routerLink="/loans" class="back-link">
+      <a matButton="text" routerLink="/loans" class="back-link no-print">
         <mat-icon>arrow_back</mat-icon> Daftar Pinjaman
       </a>
 
       @if (loading()) {
-        <div class="m3-card-elevated loading-card">
+        <div class="m3-card-elevated loading-card no-print">
           <mat-progress-bar mode="indeterminate" />
           <p class="muted-text">Memuat detail pinjaman…</p>
         </div>
       } @else if (error()) {
-        <div class="m3-callout error">
+        <div class="m3-callout error no-print">
           <div class="m3-callout-body">
             <mat-icon>error_outline</mat-icon>
             <span>{{ error() }}</span>
           </div>
         </div>
       } @else if (detail(); as d) {
-        <section class="m3-card-elevated hero-card">
+        <!-- Label khusus untuk cetak map berkas -->
+        <div class="print-only print-label">
+          <div class="print-label-top">
+            <span class="print-brand">ARSIP JAMINAN</span>
+            <span class="print-status">{{ d.loan.status }}</span>
+          </div>
+          <div class="print-slot-box">
+            <div class="print-slot-caption">LOKASI PENYIMPANAN</div>
+            <div class="print-slot-code">{{ d.slot?.kode || d.loan.slotKode || '-' }}</div>
+            @if (d.slot; as slot) {
+              <div class="print-slot-sub">
+                {{ formatLocation(slot.kabinet, slot.laci) }}
+              </div>
+            }
+          </div>
+          <div class="print-grid">
+            <div>
+              <span class="print-meta-label">NO. PINJAMAN</span>
+              <strong class="print-meta-value">{{ d.loan.numberLoan }}</strong>
+            </div>
+            <div>
+              <span class="print-meta-label">CIF</span>
+              <strong class="print-meta-value">{{ d.loan.cif }}</strong>
+            </div>
+            <div>
+              <span class="print-meta-label">NASABAH</span>
+              <strong class="print-meta-value">{{ d.cif?.nama ?? '-' }}</strong>
+            </div>
+            <div>
+              <span class="print-meta-label">KREDITUR</span>
+              <strong class="print-meta-value">{{ d.loan.namaKreditur }}</strong>
+            </div>
+            <div>
+              <span class="print-meta-label">NO. PERJANJIAN</span>
+              <strong class="print-meta-value">{{ d.loan.nomorPerjanjianKredit }}</strong>
+            </div>
+            <div>
+              <span class="print-meta-label">TGL PERJANJIAN</span>
+              <strong class="print-meta-value">
+                {{ d.loan.tanggalPerjanjianKredit | date: 'dd MMM yyyy' }}
+              </strong>
+            </div>
+          </div>
+          <div class="print-jaminan">
+            <div class="print-meta-label">DOKUMEN JAMINAN ({{ d.jaminan.length }})</div>
+            <ul>
+              @for (j of d.jaminan; track j.id ?? j.nomor) {
+                <li>
+                  <strong>{{ j.jenis }}</strong> — {{ j.nomor }} ({{ j.jenisBerkas }}) · {{ j.nama }}
+                </li>
+              }
+            </ul>
+          </div>
+        </div>
+
+        <section class="m3-card-elevated hero-card no-print">
           <div class="hero-main">
             <div class="hero-title-row">
               <h1 class="page-title">{{ d.loan.numberLoan }}</h1>
@@ -68,16 +137,30 @@ import { errorMessage } from '../../utils/error-message';
                 {{ d.loan.plafon | currency: 'IDR' : 'symbol' : '1.0-0' }}
               </strong>
             </div>
-            @if (d.loan.status === 'AKTIF') {
-              <button matButton="tonal" type="button" (click)="markLunas(d)">
-                <mat-icon>task_alt</mat-icon>
-                Tandai Lunas
+            <div class="action-buttons">
+              <button matButton="outlined" type="button" (click)="printLabel()">
+                <mat-icon>print</mat-icon>
+                Cetak Label
               </button>
-            }
+              <a matButton="outlined" [routerLink]="['/loans', d.loan.id, 'edit']">
+                <mat-icon>edit</mat-icon>
+                Edit / Pindah Laci
+              </a>
+              @if (d.loan.status === 'AKTIF') {
+                <button matButton="tonal" type="button" (click)="markLunas(d)">
+                  <mat-icon>task_alt</mat-icon>
+                  Tandai Lunas
+                </button>
+              }
+              <button matButton="outlined" type="button" class="delete-btn" (click)="hapus(d)">
+                <mat-icon>delete</mat-icon>
+                Hapus
+              </button>
+            </div>
           </div>
         </section>
 
-        <div class="detail-grid">
+        <div class="detail-grid no-print">
           <section class="m3-card-elevated section-card">
             <h2 class="section-title">Informasi Pinjaman</h2>
             <div class="fields">
@@ -150,7 +233,7 @@ import { errorMessage } from '../../utils/error-message';
                   <span class="field-value">{{ slot.laci }}</span>
                 </div>
                 <div class="field">
-                  <span class="field-label">Rak</span>
+                  <span class="field-label">Urutan</span>
                   <span class="field-value">{{ slot.rak }}</span>
                 </div>
                 <div class="field">
@@ -164,7 +247,7 @@ import { errorMessage } from '../../utils/error-message';
           </section>
         </div>
 
-        <section class="jaminan-section">
+        <section class="jaminan-section no-print">
           <h2 class="section-title">Daftar Jaminan ({{ d.jaminan.length }})</h2>
           @if (d.jaminan.length === 0) {
             <div class="m3-card-elevated empty-state">
@@ -210,6 +293,41 @@ import { errorMessage } from '../../utils/error-message';
             </div>
           }
         </section>
+
+        <section class="audit-section no-print">
+          <div class="section-head">
+            <h2 class="section-title">Riwayat Aktivitas Berkas ({{ logs().length }})</h2>
+            <a matButton="text" routerLink="/riwayat">Lihat Semua Riwayat</a>
+          </div>
+
+          @if (logs().length === 0) {
+            <div class="m3-card section-card muted-text">
+              Belum ada catatan riwayat perubahan untuk berkas ini.
+            </div>
+          } @else {
+            <div class="m3-card-elevated audit-list">
+              @for (log of logs(); track log.id ?? log.createdAt) {
+                <div class="audit-item">
+                  <div class="audit-top">
+                    <span
+                      class="status-badge"
+                      [class.neutral]="log.action === 'LUNAS'"
+                      [class.tertiary]="log.action === 'PINDAH_LACI'"
+                      [class.warn-badge]="log.action === 'HAPUS'"
+                    >
+                      {{ actionLabel(log.action) }}
+                    </span>
+                    <small class="muted-text">{{ log.createdAt | date: 'dd MMM yyyy HH:mm' }}</small>
+                  </div>
+                  <p class="audit-summary">{{ log.summary }}</p>
+                  @if (log.reason) {
+                    <p class="audit-reason">Catatan: {{ log.reason }}</p>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </section>
       }
     </div>
   `,
@@ -241,13 +359,20 @@ import { errorMessage } from '../../utils/error-message';
       }
       .hero-actions {
         display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 12px;
+      }
+      .action-buttons {
+        display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 20px;
+        gap: 8px;
       }
       .hero-plafon {
         display: flex;
         flex-direction: column;
+        align-items: flex-end;
         gap: 2px;
       }
       .hero-plafon strong {
@@ -311,16 +436,137 @@ import { errorMessage } from '../../utils/error-message';
         margin: 0;
         line-height: 1.5;
       }
+      .delete-btn {
+        color: var(--mat-sys-error);
+        --mat-button-outlined-outline-color: var(--mat-sys-error);
+      }
+      .audit-section {
+        margin-top: 24px;
+      }
+      .audit-list {
+        padding: 8px 20px;
+      }
+      .audit-item {
+        padding: 14px 0;
+        border-bottom: 1px solid var(--mat-sys-outline-variant);
+      }
+      .audit-item:last-child {
+        border-bottom: none;
+      }
+      .audit-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+      .audit-summary {
+        margin: 0;
+        font: var(--mat-sys-body-medium);
+      }
+      .audit-reason {
+        margin: 4px 0 0;
+        font: var(--mat-sys-body-small);
+        color: var(--mat-sys-on-surface-variant);
+        font-style: italic;
+      }
+      .warn-badge {
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+      }
+      /* Styling label cetak */
+      .print-label {
+        border: 2px solid #000;
+        border-radius: 10px;
+        padding: 20px;
+        max-width: 14cm;
+        margin: 0 auto;
+        font-family: 'Roboto', Arial, sans-serif;
+        color: #000;
+      }
+      .print-label-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1.5px solid #000;
+        padding-bottom: 8px;
+        margin-bottom: 14px;
+      }
+      .print-brand {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+      .print-status {
+        font-size: 12px;
+        font-weight: 700;
+        padding: 2px 10px;
+        border: 1.5px solid #000;
+        border-radius: 999px;
+      }
+      .print-slot-box {
+        text-align: center;
+        border: 2px solid #000;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 14px;
+      }
+      .print-slot-caption {
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        font-weight: 700;
+      }
+      .print-slot-code {
+        font-size: 30px;
+        font-weight: 700;
+        margin: 2px 0;
+      }
+      .print-slot-sub {
+        font-size: 12px;
+      }
+      .print-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px 14px;
+        margin-bottom: 14px;
+      }
+      .print-meta-label {
+        display: block;
+        font-size: 9px;
+        letter-spacing: 0.06em;
+        color: #444;
+      }
+      .print-meta-value {
+        font-size: 13px;
+      }
+      .print-jaminan {
+        border-top: 1px dashed #000;
+        padding-top: 10px;
+      }
+      .print-jaminan ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
+        font-size: 12px;
+      }
+      @media (max-width: 767.98px) {
+        .hero-actions,
+        .hero-plafon {
+          align-items: flex-start;
+        }
+      }
     `,
   ],
 })
 export class LoanDetailComponent implements OnInit {
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
   private loanSvc = inject(LoanService);
+  private auditSvc = inject(AuditService);
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
 
   detail = signal<LoanDetail | null>(null);
+  logs = signal<AuditLog[]>([]);
   error = signal<string | null>(null);
   loading = signal(true);
   jaminanCols = ['jenis', 'nama', 'nomor', 'tanggalSk', 'jenisBerkas'];
@@ -338,12 +584,26 @@ export class LoanDetailComponent implements OnInit {
     });
   }
 
+  actionLabel(action: AuditAction): string {
+    return ACTION_LABELS[action] ?? action;
+  }
+
+  formatLocation(kabinet: string | undefined, laci: string): string {
+    const resolved = resolveKabinet({ kabinet, laci });
+    const label = formatLaciLabel(laci, resolved);
+    return resolved === 'Lainnya' ? label : `Filing Cabinet ${resolved} · ${label}`;
+  }
+
+  printLabel(): void {
+    window.print();
+  }
+
   async markLunas(d: LoanDetail): Promise<void> {
     if (!d.loan.id) return;
-    const confirmed = await firstValueFrom(
+    const result = await firstValueFrom(
       this.dialog
-        .open(ConfirmDialogComponent, {
-          width: '420px',
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
           data: {
             title: 'Tandai Pinjaman Lunas',
             message: 'Pinjaman akan ditandai LUNAS dan slot penyimpanan akan dikosongkan kembali.',
@@ -351,18 +611,59 @@ export class LoanDetailComponent implements OnInit {
               `No. Pinjaman: ${d.loan.numberLoan}`,
               ...(d.loan.slotKode ? [`Slot ${d.loan.slotKode} akan dilepas`] : []),
             ],
+            reasonPlaceholder: 'Mis. Pelunasan normal / dipercepat',
             confirmLabel: 'Tandai Lunas',
             icon: 'task_alt',
           },
         })
         .afterClosed(),
     );
-    if (!confirmed) return;
+    if (!result?.confirmed) return;
 
     try {
-      await this.loanSvc.markLunas(d.loan.id);
+      await this.loanSvc.markLunas(d.loan.id, result.reason);
       this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
       await this.load(d.loan.id);
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err), 'OK', { duration: 4000 });
+    }
+  }
+
+  async hapus(d: LoanDetail): Promise<void> {
+    if (!d.loan.id) return;
+    const isActive = d.loan.status === 'AKTIF' && !!d.loan.slotKode;
+    const result = await firstValueFrom(
+      this.dialog
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
+          data: {
+            title: 'Hapus Berkas Pinjaman',
+            message:
+              'Berkas pinjaman dan seluruh dokumen jaminannya akan dihapus secara permanen dari arsip.',
+            details: [
+              `No. Pinjaman: ${d.loan.numberLoan}`,
+              ...(isActive
+                ? [`Slot ${d.loan.slotKode} akan dikosongkan dan ruang di laci kembali tersedia`]
+                : []),
+            ],
+            reasonPlaceholder: 'Mis. Duplikat input atau berkas batal',
+            confirmLabel: 'Hapus Berkas',
+            tone: 'warn',
+            icon: 'delete',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!result?.confirmed) return;
+
+    try {
+      await this.loanSvc.deleteLoan(d.loan.id, result.reason);
+      this.snack.open(
+        isActive ? 'Berkas dihapus. Ruang di laci kembali tersedia.' : 'Berkas berhasil dihapus.',
+        'OK',
+        { duration: 3000 },
+      );
+      await this.router.navigate(['/loans']);
     } catch (err: unknown) {
       this.snack.open(errorMessage(err), 'OK', { duration: 4000 });
     }
@@ -372,9 +673,15 @@ export class LoanDetailComponent implements OnInit {
     this.loading.set(true);
     this.error.set(null);
     try {
-      this.detail.set(await this.loanSvc.getDetail(id));
+      const [detail, auditLogs] = await Promise.all([
+        this.loanSvc.getDetail(id),
+        this.auditSvc.getByLoan(id).catch(() => []),
+      ]);
+      this.detail.set(detail);
+      this.logs.set(auditLogs);
     } catch (error: unknown) {
       this.detail.set(null);
+      this.logs.set([]);
       this.error.set(errorMessage(error, 'Gagal memuat detail pinjaman.'));
     } finally {
       this.loading.set(false);

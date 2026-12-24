@@ -2,10 +2,11 @@ import { registerLocaleData } from '@angular/common';
 import localeId from '@angular/common/locales/id';
 import { LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { of } from 'rxjs';
 import { Jaminan, Loan, Slot } from '../../models';
+import { AuditService } from '../../services/audit.service';
 import { LoanService } from '../../services/loan.service';
 import { LoanDetailComponent } from './loan-detail.component';
 
@@ -44,9 +45,26 @@ async function create(getDetail: ReturnType<typeof vi.fn>, id = '7') {
     imports: [LoanDetailComponent],
     providers: [
       provideNoopAnimations(),
+      provideRouter([]),
       { provide: LOCALE_ID, useValue: 'id-ID' },
       { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id })) } },
       { provide: LoanService, useValue: { getDetail } },
+      {
+        provide: AuditService,
+        useValue: {
+          getByLoan: vi.fn(async () => [
+            {
+              id: 1,
+              action: 'INPUT',
+              loanId: 7,
+              numberLoan: 'L-2026-001',
+              cif: 'C1',
+              summary: 'Input berkas baru di slot A-1',
+              createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            },
+          ]),
+        },
+      },
     ],
   }).compileComponents();
 

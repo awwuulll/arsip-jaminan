@@ -41,6 +41,8 @@ describe('BackupService', () => {
 
     const snap = await backupSvc.snapshot();
     expect(snap.counts).toEqual({ cif: 1, loans: 1, jaminan: 1, slots: 2 });
+    expect(snap.auditLogs).toHaveLength(1);
+    expect(snap.auditLogs?.[0].action).toBe('INPUT');
 
     const parsed = await backupSvc.readFile(
       new File([JSON.stringify(snap)], 'backup.json', { type: 'application/json' }),
@@ -50,11 +52,13 @@ describe('BackupService', () => {
     await db.loans.clear();
     await db.jaminan.clear();
     await db.slots.clear();
+    await db.auditLogs.clear();
 
     const restoredCounts = await backupSvc.applyImport(parsed);
     expect(restoredCounts).toEqual({ cif: 1, loans: 1, jaminan: 1, slots: 2 });
     expect((await db.loans.get(loanId))?.numberLoan).toBe('L-1');
     expect((await db.cif.get('C1'))?.nama).toBe('Siti Aminah');
     expect((await db.slots.get('A-1'))?.loanId).toBe(loanId);
+    expect(await db.auditLogs.count()).toBe(1);
   });
 });

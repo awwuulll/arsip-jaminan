@@ -34,12 +34,30 @@ export interface Jaminan {
   jenisBerkas: JenisBerkas;
 }
 
+export const LACI_PER_CABINET = 5;
+export const CAPACITY_PER_LACI = 50;
+export const MAX_CAPACITY_PER_LACI = 200;
+
 export interface Slot {
-  kode: string; // PK, mis. "A-1"
-  laci: string;
-  rak: number;
+  kode: string; // PK, mis. "FC1-L1-1" atau "A-1"
+  kabinet?: string; // opsional, mis. "FC1" (Filing Cabinet)
+  laci: string; // kode laci, mis. "FC1-L1" atau "A"
+  rak: number; // nomor urut item di dalam laci (1..50)
   status: 'KOSONG' | 'TERISI';
   loanId?: number;
   cif?: string;
   occupiedAt?: Date;
+}
+
+export type AuditAction = 'INPUT' | 'EDIT' | 'PINDAH_LACI' | 'LUNAS' | 'HAPUS';
+
+export interface AuditLog {
+  id?: number;
+  action: AuditAction;
+  loanId?: number;
+  numberLoan: string;
+  cif: string;
+  summary: string;
+  reason?: string;
+  createdAt: Date;
 }

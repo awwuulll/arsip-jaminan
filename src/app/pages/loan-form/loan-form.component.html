@@ -1,29 +1,38 @@
 <div class="page-shell form-page">
   <div class="page-header">
     <div>
-      <h1 class="page-title">Input Berkas Jaminan</h1>
+      <h1 class="page-title">{{ isEditMode() ? 'Edit Berkas Jaminan' : 'Input Berkas Jaminan' }}</h1>
       <p class="page-subtitle">
-        Catat data pinjaman, pilih slot penyimpanan, dan tambahkan satu atau lebih dokumen jaminan.
+        @if (isEditMode()) {
+          Perbarui data pinjaman, dokumen jaminan, atau pindahkan berkas ke laci penyimpanan lain.
+        } @else {
+          Catat data pinjaman, pilih laci penyimpanan, dan tambahkan satu atau lebih dokumen jaminan.
+        }
       </p>
     </div>
-    <a matButton="outlined" routerLink="/loans">
+    <a matButton="outlined" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
       <mat-icon>arrow_back</mat-icon>
       Kembali
     </a>
   </div>
 
-  @if (!slotsLoading() && availableSlots().length === 0) {
+  @if (!slotsLoading() && !isEditMode() && availableLaciCount() === 0) {
     <div class="m3-callout">
       <div class="m3-callout-body">
         <mat-icon>warning</mat-icon>
         <span>
-          Belum ada slot kosong yang tersedia. Buat laci dan rak terlebih dahulu sebelum menyimpan
-          berkas pinjaman baru.
+          @if (laciSummaries().length === 0) {
+            Belum ada Filing Cabinet yang tersedia. Tambahkan Filing Cabinet terlebih dahulu
+            sebelum menyimpan berkas pinjaman baru.
+          } @else {
+            Semua laci sudah penuh. Tambahkan Filing Cabinet baru, atau hapus/lunasi berkas dari
+            salah satu laci agar bisa dipilih kembali.
+          }
         </span>
       </div>
       <a matButton="tonal" routerLink="/slots">
         <mat-icon>inventory_2</mat-icon>
-        Buat Laci &amp; Rak
+        Kelola Filing Cabinet
       </a>
     </div>
   }
@@ -148,21 +157,73 @@
           }
         </mat-form-field>
 
-        <mat-form-field>
-          <mat-label>Slot Penyimpanan</mat-label>
-          <mat-select formControlName="slotKode">
-            @for (s of availableSlots(); track s.kode) {
-              <mat-option [value]="s.kode"
-                >{{ s.kode }} (Laci {{ s.laci }}, Rak {{ s.rak }})</mat-option
-              >
+        @if (isEditMode() && editingStatus() === 'LUNAS') {
+          <mat-form-field>
+            <mat-label>Lokasi Penyimpanan</mat-label>
+            <input matInput value="Pinjaman sudah LUNAS (tidak menempati laci)" disabled />
+            <mat-hint>Slot sebelumnya telah dikosongkan otomatis saat pelunasan</mat-hint>
+          </mat-form-field>
+        } @else {
+          <mat-form-field>
+            <mat-label>Laci Penyimpanan (Filing Cabinet)</mat-label>
+            <mat-select
+              [value]="selectedLaci()"
+              (selectionChange)="onSelectLaci($event.value)"
+              [required]="true"
+            >
+              @for (cab of cabinetOptions(); track cab.kabinet) {
+                <mat-optgroup [label]="cab.title">
+                  @for (laci of cab.laciList; track laci.laci) {
+                    <mat-option [value]="laci.laci" [disabled]="laci.isFull">
+                      {{ laci.label }} — {{ laci.occupiedCount }}/{{ laci.capacity }} berkas
+                      @if (laci.laci === originalLaci() && isEditMode()) {
+                        (lokasi saat ini)
+                      } @else if (laci.isFull) {
+                        (PENUH)
+                      } @else {
+                        (sisa {{ laci.emptyCount }})
+                      }
+                    </mat-option>
+                  }
+                </mat-optgroup>
+              }
+            </mat-select>
+            @if (selectedLaciSummary(); as sel) {
+              <mat-hint>
+                @if (isEditMode() && sel.laci === originalLaci()) {
+                  Tetap di posisi saat ini: <strong>{{ form.controls.slotKode.value }}</strong>
+                } @else {
+                  Otomatis disimpan di posisi <strong>{{ form.controls.slotKode.value }}</strong>
+                  ({{ sel.occupiedCount }}/{{ sel.capacity }} terisi, sisa {{ sel.emptyCount }})
+                }
+              </mat-hint>
+            } @else {
+              <mat-hint>
+                {{ availableLaciCount() }} dari {{ laciSummaries().length }} laci tersedia (laci
+                penuh tidak dapat dipilih)
+              </mat-hint>
             }
-          </mat-select>
-          <mat-hint>{{ availableSlots().length }} slot kosong tersedia</mat-hint>
-          @if (form.controls.slotKode.hasError('required')) {
-            <mat-error>Pilih slot penyimpanan</mat-error>
-          }
-        </mat-form-field>
+            @if (form.controls.slotKode.hasError('required') && form.controls.slotKode.touched) {
+              <mat-error>Pilih laci penyimpanan</mat-error>
+            }
+          </mat-form-field>
+        }
       </div>
+
+      @if (isEditMode()) {
+        <div class="row">
+          <mat-form-field>
+            <mat-label>Catatan / Alasan Perubahan (opsional)</mat-label>
+            <input
+              matInput
+              formControlName="reason"
+              placeholder="Mis. Pindah laci karena penataan ulang atau koreksi nomor SK"
+              aria-label="Alasan perubahan"
+            />
+            <mat-hint>Akan tercatat di riwayat aktivitas berkas ini</mat-hint>
+          </mat-form-field>
+        </div>
+      }
     </section>
 
     <section class="m3-card-elevated section-card">
@@ -256,10 +317,18 @@
       @if (saving()) {
         <mat-progress-bar mode="indeterminate" class="save-progress" />
       }
-      <a matButton="outlined" routerLink="/loans">Batal</a>
+      <a matButton="outlined" [routerLink]="isEditMode() ? ['/loans', editLoanId()] : ['/loans']">
+        Batal
+      </a>
       <button matButton="filled" type="submit" [disabled]="saving()">
         <mat-icon>check_circle</mat-icon>
-        {{ saving() ? 'Menyimpan…' : 'Simpan Berkas' }}
+        {{
+          saving()
+            ? 'Menyimpan…'
+            : isEditMode()
+              ? 'Simpan Perubahan'
+              : 'Simpan Berkas'
+        }}
       </button>
     </div>
   </form>

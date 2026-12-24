@@ -168,3 +168,136 @@ describe('LoanService.getDetail', () => {
     await expect(svc.getDetail(123)).rejects.toThrow(/tidak ditemukan/);
   });
 });
+
+describe('LoanService kapasitas laci & deleteLoan', () => {
+  it('menolak input saat laci penuh (50/50) dan mengizinkan kembali setelah 1 berkas dihapus', async () => {
+    const slots = Array.from({ length: 50 }, (_, i) => ({
+      kode: `FC1-L1-${i + 1}`,
+      kabinet: 'FC1',
+      laci: 'FC1-L1',
+      rak: i + 1,
+      status: i < 49 ? ('TERISI' as const) : ('KOSONG' as const),
+      loanId: i < 49 ? 1000 + i : undefined,
+      cif: i < 49 ? `C-${i}` : undefined,
+    }));
+    await db.slots.bulkAdd(slots);
+    const victimLoanId = await db.loans.add({
+      cif: 'C-0',
+      numberLoan: 'L-VICTIM',
+      namaKreditur: 'Bank A',
+      tanggalPerjanjianKredit: '2026-01-01T00:00:00.000Z',
+      nomorPerjanjianKredit: 'P-VICTIM',
+      plafon: 1_000_000,
+      status: 'AKTIF',
+      slotKode: 'FC1-L1-1',
+      createdAt: new Date(),
+    });
+    await db.slots.update('FC1-L1-1', { loanId: victimLoanId });
+    await db.jaminan.add({
+      loanId: victimLoanId,
+      jenis: 'SK 100',
+      nama: 'SK Lama',
+      nomor: 'SK-0',
+      tanggalSk: '2026-01-01T00:00:00.000Z',
+      jenisBerkas: 'ASLI',
+    });
+
+    // Isi slot ke-50 -> laci menjadi 50/50 (penuh)
+    const id50 = await svc.createLoan(payload({ numberLoan: 'L-50', slotKode: 'FC1-L1-50' }));
+    expect(id50).toBeGreaterThan(0);
+
+    // Mencoba isi slot yang sudah terpakai ditolak
+    await expect(
+      svc.createLoan(payload({ numberLoan: 'L-51', slotKode: 'FC1-L1-50' })),
+    ).rejects.toThrow(/sudah terpakai/);
+
+    // Hapus 1 berkas dari laci tersebut -> slot kembali kosong (49/50)
+    await svc.deleteLoan(victimLoanId);
+    expect(await db.loans.get(victimLoanId)).toBeUndefined();
+    expect(await db.jaminan.where('loanId').equals(victimLoanId).count()).toBe(0);
+    expect((await db.slots.get('FC1-L1-1'))?.status).toBe('KOSONG');
+
+    // Sekarang laci bisa diisi lagi
+    const newId = await svc.createLoan(payload({ numberLoan: 'L-NEW', slotKode: 'FC1-L1-1' }));
+    expect(newId).toBeGreaterThan(0);
+    expect((await db.slots.get('FC1-L1-1'))?.loanId).toBe(newId);
+  });
+
+  it('mengizinkan input berkas ke-60 pada laci kustom berkapasitas 60', async () => {
+    const slots = Array.from({ length: 60 }, (_, i) => ({
+      kode: `FC2-L1-${i + 1}`,
+      kabinet: 'FC2',
+      laci: 'FC2-L1',
+      rak: i + 1,
+      status: i < 59 ? ('TERISI' as const) : ('KOSONG' as const),
+      loanId: i < 59 ? 2000 + i : undefined,
+      cif: i < 59 ? `K-${i}` : undefined,
+    }));
+    await db.slots.bulkAdd(slots);
+
+    const id60 = await svc.createLoan(payload({ numberLoan: 'L-60', slotKode: 'FC2-L1-60' }));
+    expect(id60).toBeGreaterThan(0);
+    expect((await db.slots.get('FC2-L1-60'))?.status).toBe('TERISI');
+  });
+
+  it('menolak menghapus pinjaman yang tidak ada', async () => {
+    await expect(svc.deleteLoan(9999)).rejects.toThrow(/tidak ditemukan/);
+  });
+});
+
+describe('LoanService.updateLoan & auditLogs', () => {
+  it('memperbarui data pinjaman, jaminan, memindahkan slot, dan mencatat riwayat audit', async () => {
+    const id = await svc.createLoan(payload({ namaCustomer: 'Budi Lama', slotKode: 'A-1' }));
+
+    await svc.updateLoan(id, {
+      cif: 'C1',
+      namaCustomer: 'Budi Baru',
+      numberLoan: 'L-1-REV',
+      namaKreditur: 'Bank B',
+      tanggalPerjanjianKredit: '2026-01-05T00:00:00.000Z',
+      nomorPerjanjianKredit: 'PK-1-REV',
+      plafon: 2_500_000,
+      slotKode: 'A-2',
+      reason: 'Revisi plafon dan pindah rak',
+      jaminan: [
+        {
+          jenis: 'SK 80',
+          nama: 'SK Baru',
+          nomor: 'S-2',
+          tanggalSk: '2026-01-05T00:00:00.000Z',
+          jenisBerkas: 'COPY',
+        },
+      ],
+    });
+
+    const loan = await db.loans.get(id);
+    expect(loan?.numberLoan).toBe('L-1-REV');
+    expect(loan?.plafon).toBe(2_500_000);
+    expect(loan?.slotKode).toBe('A-2');
+    expect((await db.cif.get('C1'))?.nama).toBe('Budi Baru');
+    expect((await db.slots.get('A-1'))?.status).toBe('KOSONG');
+    expect((await db.slots.get('A-2'))?.status).toBe('TERISI');
+    expect((await db.slots.get('A-2'))?.loanId).toBe(id);
+
+    const jaminan = await db.jaminan.where('loanId').equals(id).toArray();
+    expect(jaminan).toHaveLength(1);
+    expect(jaminan[0].jenis).toBe('SK 80');
+
+    const logs = await db.auditLogs.where('loanId').equals(id).toArray();
+    expect(logs.map((l) => l.action)).toEqual(['INPUT', 'PINDAH_LACI']);
+    expect(logs[1].reason).toBe('Revisi plafon dan pindah rak');
+  });
+
+  it('mencatat alasan saat pelunasan dan penghapusan berkas', async () => {
+    const id = await svc.createLoan(payload());
+    await svc.markLunas(id, 'Lunas dipercepat');
+    await svc.deleteLoan(id, 'Pembersihan arsip lama');
+
+    const logs = await db.auditLogs.toArray();
+    expect(logs.map((l) => [l.action, l.reason])).toEqual([
+      ['INPUT', undefined],
+      ['LUNAS', 'Lunas dipercepat'],
+      ['HAPUS', 'Pembersihan arsip lama'],
+    ]);
+  });
+});

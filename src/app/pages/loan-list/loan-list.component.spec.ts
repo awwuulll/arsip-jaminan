@@ -49,7 +49,24 @@ describe('LoanListComponent', () => {
         provideRouter([]),
         { provide: LOCALE_ID, useValue: 'id-ID' },
         { provide: ActivatedRoute, useValue: { queryParamMap: of(convertToParamMap({})) } },
-        { provide: LoanService, useValue: { getAll: vi.fn(async () => LOANS), markLunas } },
+        {
+          provide: LoanService,
+          useValue: {
+            getAll: vi.fn(async () => LOANS),
+            getAllJaminan: vi.fn(async () => [
+              {
+                id: 10,
+                loanId: 1,
+                jenis: 'SK 100',
+                nama: 'SK Budi',
+                nomor: 'SK-XYZ-99',
+                tanggalSk: '2026-01-01T00:00:00.000Z',
+                jenisBerkas: 'ASLI',
+              },
+            ]),
+            markLunas,
+          },
+        },
         {
           provide: CifService,
           useValue: {
@@ -69,7 +86,7 @@ describe('LoanListComponent', () => {
     return { fixture, markLunas };
   }
 
-  it('menampilkan pinjaman beserta nama nasabah dan menyaring berdasarkan pencarian serta status', async () => {
+  it('menampilkan pinjaman beserta nama nasabah dan menyaring berdasarkan pencarian, SK, jenis, serta status', async () => {
     const { fixture } = await create();
     const comp = fixture.componentInstance;
     const host = fixture.nativeElement as HTMLElement;
@@ -86,17 +103,28 @@ describe('LoanListComponent', () => {
     fixture.detectChanges();
     expect(comp.filteredCount()).toBe(1);
     expect(host.textContent).toContain('L-002');
+
+    comp.onSearchChange('SK-XYZ-99');
+    fixture.detectChanges();
+    expect(comp.filteredCount()).toBe(1);
+    expect(host.textContent).toContain('L-001');
+
+    comp.onSearchChange('');
+    comp.onJenisChange('SK 100');
+    fixture.detectChanges();
+    expect(comp.filteredCount()).toBe(1);
+    expect(host.textContent).toContain('L-001');
   });
 
-  it('memanggil markLunas setelah dialog konfirmasi disetujui', async () => {
+  it('memanggil markLunas beserta alasan setelah dialog konfirmasi disetujui', async () => {
     const { fixture, markLunas } = await create();
     const comp = fixture.componentInstance;
     const dialog = fixture.debugElement.injector.get(MatDialog);
     vi.spyOn(dialog, 'open').mockReturnValue({
-      afterClosed: () => of(true),
+      afterClosed: () => of({ confirmed: true, reason: 'Pelunasan penuh' }),
     } as ReturnType<MatDialog['open']>);
 
     await comp.lunas(comp.loans()[0]);
-    expect(markLunas).toHaveBeenCalledWith(1);
+    expect(markLunas).toHaveBeenCalledWith(1, 'Pelunasan penuh');
   });
 });

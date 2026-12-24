@@ -25,13 +25,26 @@ describe('LoanFormComponent', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            snapshot: { queryParamMap: convertToParamMap(querySlot ? { slot: querySlot } : {}) },
+            snapshot: {
+              paramMap: convertToParamMap({}),
+              queryParamMap: convertToParamMap(querySlot ? { slot: querySlot } : {}),
+            },
           },
         },
         {
           provide: SlotService,
           useValue: {
-            getAvailable: vi.fn(async () => [{ kode: 'A-1', laci: 'A', rak: 1, status: 'KOSONG' }]),
+            getAll: vi.fn(async () => [
+              { kode: 'A-1', laci: 'A', rak: 1, status: 'KOSONG' },
+              {
+                kode: 'B-1',
+                laci: 'B',
+                rak: 1,
+                status: 'TERISI',
+                loanId: 99,
+                cif: 'C99',
+              },
+            ]),
           },
         },
         {
@@ -57,6 +70,19 @@ describe('LoanFormComponent', () => {
   it('memilih slot otomatis saat query param ?slot= tersedia', async () => {
     const { fixture } = await setup(undefined, 'A-1');
     expect(fixture.componentInstance.form.controls.slotKode.value).toBe('A-1');
+    expect(fixture.componentInstance.selectedLaci()).toBe('A');
+  });
+
+  it('menolak pemilihan laci yang sudah penuh', async () => {
+    const { fixture } = await setup();
+    const comp = fixture.componentInstance;
+
+    const fullSummary = comp.laciSummaries().find((l) => l.laci === 'B');
+    expect(fullSummary?.isFull).toBe(true);
+
+    comp.onSelectLaci('B');
+    expect(comp.selectedLaci()).toBe('');
+    expect(comp.form.controls.slotKode.value).toBe('');
   });
 
   it('menolak input yang hanya berisi spasi', async () => {

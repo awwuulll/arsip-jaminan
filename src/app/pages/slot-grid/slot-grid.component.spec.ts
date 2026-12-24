@@ -2,12 +2,13 @@ import { TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
+import { CifService } from '../../services/cif.service';
 import { LoanService } from '../../services/loan.service';
 import { SlotService } from '../../services/slot.service';
 import { SlotGridComponent } from './slot-grid.component';
 
 describe('SlotGridComponent', () => {
-  it('menampilkan okupansi laci dan menyaring slot kosong vs terisi', async () => {
+  it('menampilkan okupansi laci, menyaring slot kosong vs terisi, dan mencari berdasarkan nama/CIF', async () => {
     await TestBed.configureTestingModule({
       imports: [SlotGridComponent],
       providers: [
@@ -43,6 +44,14 @@ describe('SlotGridComponent', () => {
             ]),
           },
         },
+        {
+          provide: CifService,
+          useValue: {
+            getAll: vi.fn(async () => [
+              { cif: 'C1', nama: 'Siti Aminah', createdAt: new Date() },
+            ]),
+          },
+        },
       ],
     }).compileComponents();
 
@@ -54,11 +63,19 @@ describe('SlotGridComponent', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).toContain('1 dari 2 rak terisi');
     expect(host.textContent).toContain('50% terpakai');
-    expect(host.textContent).toContain('L-10');
+    expect(host.textContent).toContain('Siti Aminah');
 
     fixture.componentInstance.onFilterChange('KOSONG');
     fixture.detectChanges();
     expect(host.querySelectorAll('.rak').length).toBe(1);
     expect(host.querySelector('.rak')?.textContent).toContain('A-2');
+
+    // Reset filter dan uji pencarian by nama nasabah
+    fixture.componentInstance.onFilterChange('SEMUA');
+    fixture.componentInstance.searchQuery.set('siti');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.searchMatches().total).toBe(1);
+    expect(host.textContent).toContain('Hasil Pencarian');
+    expect(host.textContent).toContain('C1');
   });
 });

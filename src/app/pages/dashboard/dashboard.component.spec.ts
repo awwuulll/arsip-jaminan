@@ -43,6 +43,26 @@ describe('DashboardComponent', () => {
                   createdAt: new Date('2026-01-01T00:00:00.000Z'),
                 },
               ],
+              jaminanByJenis: [
+                { jenis: 'SK 100', total: 3, asli: 2, copy: 1 },
+                { jenis: 'SK 80', total: 1, asli: 1, copy: 0 },
+                { jenis: 'SK Aktif', total: 0, asli: 0, copy: 0 },
+                { jenis: 'SK Taspen', total: 0, asli: 0, copy: 0 },
+              ],
+              nearlyFullLaci: [
+                {
+                  laci: 'FC1-L1',
+                  kabinet: 'FC1',
+                  label: 'Laci 1',
+                  totalSlots: 50,
+                  capacity: 50,
+                  occupiedCount: 45,
+                  emptyCount: 5,
+                  isFull: false,
+                  occupancyPct: 90,
+                  firstEmptyKode: 'FC1-L1-46',
+                },
+              ],
             })),
           },
         },
@@ -66,5 +86,11 @@ describe('DashboardComponent', () => {
     expect(text).toContain('L-2026-001');
     expect(text).toContain('Budi Santoso');
     expect(text).toContain('belum pernah mengunduh backup');
+    expect(text).toContain('Ringkasan Jenis Jaminan');
+    expect(text).toContain('SK 100');
+    expect(text).toContain('Asli: 2 · Copy: 1');
+    expect(text).toContain('Laci Hampir Penuh');
+    expect(text).toContain('FC1-L1');
+    expect(text).toContain('HAMPIR PENUH');
   });
 });

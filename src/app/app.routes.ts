@@ -21,6 +21,12 @@ export const routes: Routes = [
       import('./pages/loan-form/loan-form.component').then((m) => m.LoanFormComponent),
   },
   {
+    path: 'loans/:id/edit',
+    title: 'Edit Berkas',
+    loadComponent: () =>
+      import('./pages/loan-form/loan-form.component').then((m) => m.LoanFormComponent),
+  },
+  {
     path: 'loans/:id',
     title: 'Detail Pinjaman',
     loadComponent: () =>
@@ -31,6 +37,12 @@ export const routes: Routes = [
     title: 'Lokasi Penyimpanan',
     loadComponent: () =>
       import('./pages/slot-grid/slot-grid.component').then((m) => m.SlotGridComponent),
+  },
+  {
+    path: 'riwayat',
+    title: 'Riwayat Aktivitas',
+    loadComponent: () =>
+      import('./pages/audit-log/audit-log.component').then((m) => m.AuditLogComponent),
   },
   {
     path: 'backup',

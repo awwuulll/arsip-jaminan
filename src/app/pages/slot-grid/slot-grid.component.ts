@@ -1,30 +1,66 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Subject, debounceTime, distinctUntilChanged, firstValueFrom } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatExpansionModule } from '@angular/material/expansion';
 import { MAT_FORM_FIELD_DEFAULT_OPTIONS, MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Slot } from '../../models';
+import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
+import {
+  CAPACITY_PER_LACI,
+  LACI_PER_CABINET,
+  MAX_CAPACITY_PER_LACI,
+  Slot,
+} from '../../models';
+import { CifService } from '../../services/cif.service';
 import { LoanService } from '../../services/loan.service';
-import { SlotService } from '../../services/slot.service';
+import {
+  SlotService,
+  compareNatural,
+  formatLaciLabel,
+  resolveKabinet,
+} from '../../services/slot.service';
 import { errorMessage } from '../../utils/error-message';
 
 type SlotFilter = 'SEMUA' | 'KOSONG' | 'TERISI';
 
+const MAX_LACI_PER_CABINET = 20;
+const MAX_SEARCH_RESULTS = 50;
+
 interface SlotDisplay extends Slot {
+  kabinetName: string;
+  laciLabel: string;
   loanNumber?: string;
+  namaCustomer?: string;
+  searchText: string;
 }
 
 interface LaciGroup {
   laci: string;
+  kabinet: string;
+  label: string;
   allSlots: SlotDisplay[];
   visibleSlots: SlotDisplay[];
   occupiedCount: number;
+  capacity: number;
+  isFull: boolean;
+  occupancyPct: number;
+}
+
+interface KabinetGroup {
+  kabinet: string;
+  title: string;
+  laciGroups: LaciGroup[];
+  totalOccupied: number;
+  totalCapacity: number;
   occupancyPct: number;
 }
 
@@ -36,6 +72,8 @@ interface LaciGroup {
     RouterLink,
     MatButtonModule,
     MatChipsModule,
+    MatDialogModule,
+    MatExpansionModule,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
@@ -49,8 +87,8 @@ interface LaciGroup {
         <div>
           <h1 class="page-title">Lokasi Penyimpanan</h1>
           <p class="page-subtitle">
-            Kelola laci dan rak fisik. Klik slot terisi untuk membuka detail pinjaman, atau slot
-            kosong untuk input berkas.
+            Kelola Filing Cabinet sesuai jumlah laci dan kapasitas di kantor Anda. Laci yang sudah
+            penuh tidak dapat dipilih lagi sampai ada berkas yang dihapus atau dilunasi.
           </p>
         </div>
         <a matButton="filled" routerLink="/loans/new">
@@ -60,36 +98,90 @@ interface LaciGroup {
       </div>
 
       <section class="m3-card-elevated add-card">
-        <h2 class="section-title">Tambah Laci / Rak Baru</h2>
+        <div class="add-header">
+          <div>
+            <h2 class="section-title">Tambah Filing Cabinet Baru</h2>
+            <p class="muted-text add-desc">
+              Atur nama kabinet, jumlah laci (1–{{ maxLaciPerCabinet }}), dan kapasitas berkas per
+              laci (1–{{ maxCapacityPerLaci }}). Contoh: 4 laci × 60 berkas = 240 posisi.
+            </p>
+          </div>
+        </div>
         <div class="add-bar">
-          <mat-form-field>
-            <mat-label>Nama Laci</mat-label>
-            <input matInput [(ngModel)]="newLaci" placeholder="A" aria-label="Nama Laci Baru" />
-            <mat-hint>Contoh: A, B, C atau L1</mat-hint>
+          <mat-form-field class="field-kabinet">
+            <mat-label>Nama Filing Cabinet</mat-label>
+            <input
+              matInput
+              [(ngModel)]="newKabinet"
+              placeholder="FC1"
+              aria-label="Nama Filing Cabinet Baru"
+            />
+            <mat-hint>Contoh: FC1, FC2, atau KABINET-A</mat-hint>
           </mat-form-field>
 
-          <mat-form-field>
-            <mat-label>Jumlah Rak</mat-label>
+          <mat-form-field class="field-num">
+            <mat-label>Jumlah Laci</mat-label>
             <input
               matInput
               type="number"
               min="1"
-              max="200"
-              [(ngModel)]="newRakCount"
-              aria-label="Jumlah Rak"
+              [max]="maxLaciPerCabinet"
+              [(ngModel)]="newLaciCount"
+              aria-label="Jumlah Laci"
             />
-            <mat-hint>1 sampai 200 rak per laci</mat-hint>
+            <mat-hint>1–{{ maxLaciPerCabinet }} laci</mat-hint>
           </mat-form-field>
 
-          <button matButton="filled" type="button" [disabled]="busy()" (click)="tambahLaci()">
-            <mat-icon>add</mat-icon>
-            Tambah Rak
+          <mat-form-field class="field-num">
+            <mat-label>Kapasitas / Laci</mat-label>
+            <input
+              matInput
+              type="number"
+              min="1"
+              [max]="maxCapacityPerLaci"
+              [(ngModel)]="newCapacityPerLaci"
+              aria-label="Kapasitas per Laci"
+            />
+            <mat-hint>1–{{ maxCapacityPerLaci }} berkas</mat-hint>
+          </mat-form-field>
+
+          <button matButton="filled" type="button" [disabled]="busy()" (click)="tambahKabinet()">
+            <mat-icon>inventory_2</mat-icon>
+            Tambah ({{ previewLaciCount() }} Laci × {{ previewCapacity() }})
           </button>
         </div>
+        @if (previewTotal() > 0) {
+          <p class="muted-text total-preview">
+            Total yang akan dibuat: <strong>{{ previewTotal() }} posisi berkas</strong>
+          </p>
+        }
       </section>
 
       @if (slots().length > 0) {
-        <div class="toolbar-row">
+        <section class="m3-card search-toolbar">
+          <mat-form-field class="search-field" subscriptSizing="dynamic">
+            <mat-icon matPrefix>search</mat-icon>
+            <mat-label>Cari CIF, nama, no. pinjaman, slot, atau nomor SK</mat-label>
+            <input
+              matInput
+              [ngModel]="searchInput()"
+              (ngModelChange)="onSearchInput($event)"
+              placeholder="Mis. C-102, Budi Santoso, SK-80, atau FC1-L2"
+              aria-label="Cari berkas di seluruh Filing Cabinet"
+            />
+            @if (searchInput()) {
+              <button
+                matIconButton
+                matSuffix
+                type="button"
+                aria-label="Hapus pencarian"
+                (click)="clearSearch()"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            }
+          </mat-form-field>
+
           <mat-chip-listbox
             aria-label="Filter status slot"
             [value]="statusFilter()"
@@ -99,7 +191,82 @@ interface LaciGroup {
             <mat-chip-option value="KOSONG">Kosong ({{ emptyCount() }})</mat-chip-option>
             <mat-chip-option value="TERISI">Terisi ({{ occupiedCount() }})</mat-chip-option>
           </mat-chip-listbox>
-        </div>
+        </section>
+
+        @if (isSearching()) {
+          <section class="m3-card-elevated search-results-card">
+            <div class="search-results-head">
+              <div>
+                <h2 class="section-title">Hasil Pencarian</h2>
+                <p class="muted-text search-sub">
+                  @if (searchMatches().total === 0) {
+                    Tidak ada berkas yang cocok dengan "{{ searchQuery() }}"
+                  } @else if (searchMatches().truncated) {
+                    Menampilkan {{ searchMatches().items.length }} dari
+                    {{ searchMatches().total }} hasil cocok — persempit kata kunci untuk hasil lebih
+                    spesifik.
+                  } @else {
+                    Ditemukan {{ searchMatches().total }} posisi cocok untuk "{{ searchQuery() }}"
+                  }
+                </p>
+              </div>
+              <button matButton="text" type="button" (click)="clearSearch()">Tutup</button>
+            </div>
+
+            @if (searchMatches().items.length > 0) {
+              <div class="search-result-list">
+                @for (item of searchMatches().items; track item.kode) {
+                  @if (item.status === 'TERISI' && item.loanId) {
+                    <a class="search-result-item" [routerLink]="['/loans', item.loanId]">
+                      <div class="result-main">
+                        <strong>
+                          {{ item.loanNumber || 'Pinjaman #' + item.loanId }}
+                          @if (item.cif) {
+                            <span class="result-cif">· CIF {{ item.cif }}</span>
+                          }
+                        </strong>
+                        @if (item.namaCustomer && item.namaCustomer !== item.cif) {
+                          <span class="muted-text">{{ item.namaCustomer }}</span>
+                        }
+                      </div>
+                      <div class="result-meta">
+                        <span class="loc-badge">
+                          {{
+                            item.kabinetName === 'Lainnya'
+                              ? item.laciLabel
+                              : item.kabinetName + ' · ' + item.laciLabel
+                          }}
+                        </span>
+                        <span class="slot-code">{{ item.kode }}</span>
+                      </div>
+                    </a>
+                  } @else {
+                    <a
+                      class="search-result-item empty-result"
+                      routerLink="/loans/new"
+                      [queryParams]="{ slot: item.kode }"
+                    >
+                      <div class="result-main">
+                        <strong>{{ item.kode }}</strong>
+                        <span class="muted-text">Posisi kosong — klik untuk input berkas</span>
+                      </div>
+                      <div class="result-meta">
+                        <span class="loc-badge">
+                          {{
+                            item.kabinetName === 'Lainnya'
+                              ? item.laciLabel
+                              : item.kabinetName + ' · ' + item.laciLabel
+                          }}
+                        </span>
+                        <span class="status-badge neutral">KOSONG</span>
+                      </div>
+                    </a>
+                  }
+                }
+              </div>
+            }
+          </section>
+        }
       }
 
       @if (loading()) {
@@ -112,10 +279,12 @@ interface LaciGroup {
           <span class="empty-icon">
             <mat-icon>inventory_2</mat-icon>
           </span>
-          <h3>Belum ada laci penyimpanan</h3>
-          <p>Tambahkan laci dan jumlah rak di formulir di atas untuk mulai menempatkan berkas.</p>
+          <h3>Belum ada Filing Cabinet</h3>
+          <p>
+            Tambahkan Filing Cabinet di atas sesuai jumlah laci dan kapasitas berkas di kantor Anda.
+          </p>
         </div>
-      } @else if (visibleGroups().length === 0) {
+      } @else if (visibleCabinets().length === 0) {
         <div class="m3-card-elevated empty-state">
           <span class="empty-icon">
             <mat-icon>search_off</mat-icon>
@@ -126,61 +295,206 @@ interface LaciGroup {
           </button>
         </div>
       } @else {
-        <div class="laci-list">
-          @for (group of visibleGroups(); track group.laci) {
-            <section class="m3-card-elevated laci-card">
-              <div class="laci-head">
-                <div>
-                  <h2 class="section-title">Laci {{ group.laci }}</h2>
-                  <p class="muted-text laci-sub">
-                    {{ group.occupiedCount }} dari {{ group.allSlots.length }} rak terisi
-                  </p>
-                </div>
-                <span class="status-badge" [class.neutral]="group.occupiedCount === 0">
-                  {{ group.occupancyPct }}% terpakai
-                </span>
-              </div>
+        <mat-accordion multi class="kabinet-accordion">
+          @for (cab of visibleCabinets(); track cab.kabinet) {
+            <mat-expansion-panel
+              class="kabinet-panel"
+              [expanded]="isCabinetExpanded(cab)"
+              (opened)="setCabinetExpanded(cab.kabinet, true)"
+              (closed)="setCabinetExpanded(cab.kabinet, false)"
+            >
+              <mat-expansion-panel-header class="kabinet-panel-header">
+                <mat-panel-title class="kabinet-panel-title">
+                  <mat-icon aria-hidden="true" class="kabinet-icon">inventory_2</mat-icon>
+                  <span>{{ cab.title }}</span>
+                </mat-panel-title>
+                <mat-panel-description class="kabinet-panel-desc">
+                  <span class="kabinet-meta">
+                    {{ cab.laciGroups.length }} laci · {{ cab.totalOccupied }} /
+                    {{ cab.totalCapacity }} berkas
+                  </span>
+                  <span
+                    class="status-badge"
+                    [class.neutral]="cab.totalOccupied === 0"
+                    [class.full]="cab.totalCapacity > 0 && cab.totalOccupied >= cab.totalCapacity"
+                  >
+                    {{ cab.occupancyPct }}% terpakai
+                  </span>
+                  <button
+                    matIconButton
+                    type="button"
+                    class="delete-btn"
+                    [disabled]="busy() || cab.totalOccupied > 0"
+                    [attr.aria-label]="'Hapus ' + cab.title"
+                    [matTooltip]="
+                      cab.totalOccupied > 0
+                        ? 'Kosongkan semua berkas aktif terlebih dahulu untuk menghapus'
+                        : 'Hapus ' + cab.title
+                    "
+                    (click)="$event.stopPropagation(); hapusKabinet(cab)"
+                  >
+                    <mat-icon>delete</mat-icon>
+                  </button>
+                </mat-panel-description>
+              </mat-expansion-panel-header>
 
-              <mat-progress-bar mode="determinate" [value]="group.occupancyPct" class="laci-bar" />
+              <ng-template matExpansionPanelContent>
+                <div class="laci-list">
+                  @for (group of cab.laciGroups; track group.laci) {
+                    <section class="laci-card" [class.laci-full]="group.isFull">
+                      <div class="laci-head">
+                        <div>
+                          <div class="laci-title-row">
+                            <h3 class="section-title">{{ group.label }}</h3>
+                            @if (group.label !== 'Laci ' + group.laci) {
+                              <span class="laci-code">{{ group.laci }}</span>
+                            }
+                            @if (group.isFull) {
+                              <span class="status-badge full">PENUH</span>
+                            }
+                          </div>
+                          <p class="muted-text laci-sub">
+                            {{ group.occupiedCount }} dari {{ group.capacity }} rak terisi
+                            @if (group.isFull) {
+                              · Hapus atau lunasi berkas untuk membuka ruang
+                            } @else {
+                              · Sisa {{ group.capacity - group.occupiedCount }} berkas
+                            }
+                          </p>
+                        </div>
 
-              <div class="rak-grid">
-                @for (s of group.visibleSlots; track s.kode) {
-                  @if (s.status === 'TERISI' && s.loanId) {
-                    <a
-                      class="rak terisi"
-                      [routerLink]="['/loans', s.loanId]"
-                      [matTooltip]="
-                        'Pinjaman ' + (s.loanNumber || '#' + s.loanId) + ' · Klik untuk detail'
-                      "
-                    >
-                      <span class="rak-top">
-                        <strong>{{ s.kode }}</strong>
-                        <mat-icon aria-hidden="true">folder_shared</mat-icon>
-                      </span>
-                      <small class="rak-cif">{{ s.cif }}</small>
-                      @if (s.loanNumber) {
-                        <small class="rak-loan">{{ s.loanNumber }}</small>
+                        <div class="laci-actions">
+                          <span
+                            class="status-badge"
+                            [class.neutral]="group.occupiedCount === 0"
+                            [class.full]="group.isFull"
+                          >
+                            {{ group.occupancyPct }}% terpakai
+                          </span>
+
+                          @if (group.isFull) {
+                            <button
+                              matButton="outlined"
+                              type="button"
+                              disabled
+                              matTooltip="Laci penuh. Hapus atau lunasi berkas di laci ini agar bisa dipilih kembali."
+                            >
+                              <mat-icon>block</mat-icon>
+                              Penuh
+                            </button>
+                          } @else {
+                            <a
+                              matButton="tonal"
+                              routerLink="/loans/new"
+                              [queryParams]="{ laci: group.laci }"
+                            >
+                              <mat-icon>add</mat-icon>
+                              Input
+                            </a>
+                          }
+
+                          <button
+                            matIconButton
+                            type="button"
+                            class="delete-btn"
+                            [disabled]="busy() || group.occupiedCount > 0"
+                            [attr.aria-label]="'Hapus ' + group.label"
+                            [matTooltip]="
+                              group.occupiedCount > 0
+                                ? 'Kosongkan berkas aktif di laci ini sebelum menghapus'
+                                : 'Hapus ' + group.label
+                            "
+                            (click)="hapusLaci(group)"
+                          >
+                            <mat-icon>delete</mat-icon>
+                          </button>
+                        </div>
+                      </div>
+
+                      <mat-progress-bar
+                        mode="determinate"
+                        [value]="group.occupancyPct"
+                        class="laci-bar"
+                        [class.full-bar]="group.isFull"
+                      />
+
+                      @if (shouldShowToggle(group)) {
+                        <div class="toggle-row">
+                          <button matButton="text" type="button" (click)="toggleLaci(group.laci)">
+                            <mat-icon>
+                              {{ isExpanded(group) ? 'expand_less' : 'expand_more' }}
+                            </mat-icon>
+                            {{
+                              isExpanded(group)
+                                ? 'Sembunyikan daftar posisi'
+                                : 'Lihat ' + group.visibleSlots.length + ' posisi berkas'
+                            }}
+                          </button>
+                        </div>
                       }
-                    </a>
-                  } @else {
-                    <a
-                      class="rak"
-                      routerLink="/loans/new"
-                      [queryParams]="{ slot: s.kode }"
-                      matTooltip="Slot kosong · Klik untuk input berkas"
-                    >
-                      <span class="rak-top">
-                        <strong>{{ s.kode }}</strong>
-                        <mat-icon aria-hidden="true">add</mat-icon>
-                      </span>
-                      <small class="muted-text">Kosong</small>
-                    </a>
+
+                      @if (isExpanded(group)) {
+                        <div class="rak-grid">
+                          @for (s of group.visibleSlots; track s.kode) {
+                            @if (s.status === 'TERISI' && s.loanId) {
+                              <a
+                                class="rak terisi"
+                                [routerLink]="['/loans', s.loanId]"
+                                [matTooltip]="
+                                  (s.namaCustomer ? s.namaCustomer + ' · ' : '') +
+                                  'Pinjaman ' +
+                                  (s.loanNumber || '#' + s.loanId) +
+                                  ' · Klik untuk detail'
+                                "
+                              >
+                                <span class="rak-top">
+                                  <strong>{{ s.kode }}</strong>
+                                  <mat-icon aria-hidden="true">folder_shared</mat-icon>
+                                </span>
+                                <small class="rak-cif">{{ s.cif }}</small>
+                                @if (s.namaCustomer && s.namaCustomer !== s.cif) {
+                                  <small class="rak-loan">{{ s.namaCustomer }}</small>
+                                } @else if (s.loanNumber) {
+                                  <small class="rak-loan">{{ s.loanNumber }}</small>
+                                }
+                              </a>
+                            } @else {
+                              <a
+                                class="rak"
+                                routerLink="/loans/new"
+                                [queryParams]="{ slot: s.kode }"
+                                [matTooltip]="
+                                  group.isFull
+                                    ? 'Laci sudah mencapai batas kapasitas ' +
+                                      group.capacity +
+                                      ' berkas'
+                                    : 'Slot kosong · Klik untuk input berkas'
+                                "
+                                [class.rak-blocked]="group.isFull"
+                                [attr.aria-disabled]="group.isFull ? 'true' : null"
+                                (click)="group.isFull && $event.preventDefault()"
+                              >
+                                <span class="rak-top">
+                                  <strong>{{ s.kode }}</strong>
+                                  <mat-icon aria-hidden="true">
+                                    {{ group.isFull ? 'block' : 'add' }}
+                                  </mat-icon>
+                                </span>
+                                <small class="muted-text">
+                                  {{ group.isFull ? 'Penuh' : 'Kosong' }}
+                                </small>
+                              </a>
+                            }
+                          }
+                        </div>
+                      }
+                    </section>
                   }
-                }
-              </div>
-            </section>
+                </div>
+              </ng-template>
+            </mat-expansion-panel>
           }
-        </div>
+        </mat-accordion>
       }
     </div>
   `,
@@ -190,21 +504,121 @@ interface LaciGroup {
         padding: 20px;
         margin-bottom: 20px;
       }
+      .add-header .section-title {
+        margin: 0;
+      }
+      .add-desc {
+        margin: 4px 0 14px;
+        font: var(--mat-sys-body-small);
+      }
       .add-bar {
         display: flex;
         flex-wrap: wrap;
-        gap: 16px;
+        gap: 14px;
         align-items: flex-start;
       }
-      .add-bar mat-form-field {
+      .field-kabinet {
         flex: 1 1 200px;
-        max-width: 260px;
+        max-width: 240px;
+      }
+      .field-num {
+        flex: 0 1 140px;
       }
       .add-bar button {
         margin-top: 6px;
       }
-      .toolbar-row {
+      .total-preview {
+        margin: 6px 0 0;
+        font: var(--mat-sys-body-small);
+      }
+      .search-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
         margin-bottom: 16px;
+      }
+      .search-field {
+        flex: 1 1 280px;
+        max-width: 480px;
+      }
+      .search-results-card {
+        padding: 18px 20px;
+        margin-bottom: 20px;
+      }
+      .search-results-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .search-results-head .section-title {
+        margin: 0;
+      }
+      .search-sub {
+        margin: 2px 0 0;
+        font: var(--mat-sys-body-small);
+      }
+      .search-result-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 420px;
+        overflow-y: auto;
+      }
+      .search-result-item {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        text-decoration: none;
+        background: var(--mat-sys-surface-container-low);
+        border: 1px solid var(--mat-sys-outline-variant);
+        color: var(--mat-sys-on-surface);
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+      .search-result-item:hover {
+        background: var(--mat-sys-surface-container);
+        border-color: var(--mat-sys-primary);
+      }
+      .result-main {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .result-cif {
+        font-weight: 500;
+        color: var(--mat-sys-on-surface-variant);
+      }
+      .result-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .loc-badge {
+        padding: 3px 10px;
+        border-radius: 999px;
+        font: var(--mat-sys-label-small);
+        font-weight: 600;
+        background: var(--mat-sys-secondary-container);
+        color: var(--mat-sys-on-secondary-container);
+      }
+      .slot-code {
+        padding: 3px 10px;
+        border-radius: 999px;
+        font: var(--mat-sys-label-small);
+        font-weight: 600;
+        background: var(--mat-sys-primary-container);
+        color: var(--mat-sys-on-primary-container);
       }
       .loading-card {
         overflow: hidden;
@@ -212,31 +626,117 @@ interface LaciGroup {
       .loading-card p {
         margin: 16px 20px;
       }
+      .kabinet-accordion {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .kabinet-panel {
+        border-radius: 16px !important;
+        border: 1px solid var(--mat-sys-outline-variant);
+        box-shadow: var(--mat-sys-level1) !important;
+        overflow: hidden;
+      }
+      .kabinet-panel::before {
+        display: none;
+      }
+      .kabinet-panel-header {
+        min-height: 68px;
+        padding: 10px 20px;
+      }
+      .kabinet-panel-title {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font: var(--mat-sys-title-medium);
+        font-weight: 600;
+        color: var(--mat-sys-on-surface);
+      }
+      .kabinet-icon {
+        color: var(--mat-sys-primary);
+      }
+      .kabinet-panel-desc {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-right: 8px;
+      }
+      .kabinet-meta {
+        font: var(--mat-sys-body-small);
+        color: var(--mat-sys-on-surface-variant);
+      }
+      .delete-btn {
+        color: var(--mat-sys-error);
+      }
+      .delete-btn[disabled] {
+        color: var(--mat-sys-on-surface-variant);
+        opacity: 0.4;
+      }
       .laci-list {
         display: flex;
         flex-direction: column;
-        gap: 20px;
+        gap: 12px;
+        padding: 4px 0 8px;
       }
       .laci-card {
-        padding: 20px;
+        padding: 16px 18px;
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 14px;
+        background: var(--mat-sys-surface-container-low);
+      }
+      .laci-card.laci-full {
+        border-color: var(--mat-sys-error);
       }
       .laci-head {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
       }
+      .laci-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       .laci-head .section-title {
         margin: 0;
       }
+      .laci-code {
+        font: var(--mat-sys-label-small);
+        color: var(--mat-sys-on-surface-variant);
+        background: var(--mat-sys-surface-container-highest);
+        padding: 2px 8px;
+        border-radius: 6px;
+      }
       .laci-sub {
-        margin: 2px 0 0;
+        margin: 4px 0 0;
         font: var(--mat-sys-body-small);
       }
+      .laci-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .status-badge.full {
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+      }
       .laci-bar {
-        margin: 12px 0 16px;
+        margin: 12px 0 6px;
+      }
+      .laci-bar.full-bar {
+        --mat-progress-bar-active-indicator-color: var(--mat-sys-error);
+      }
+      .toggle-row {
+        margin-top: 2px;
       }
       .rak-grid {
+        margin-top: 10px;
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
         gap: 10px;
@@ -251,7 +751,7 @@ interface LaciGroup {
         padding: 12px;
         min-height: 82px;
         text-decoration: none;
-        background: var(--mat-sys-surface-container-low);
+        background: var(--mat-sys-surface-container-lowest);
         color: var(--mat-sys-on-surface);
         transition:
           background-color 150ms ease,
@@ -268,6 +768,16 @@ interface LaciGroup {
         border-color: var(--mat-sys-primary);
         background: var(--mat-sys-primary-container);
         color: var(--mat-sys-on-primary-container);
+      }
+      .rak.rak-blocked {
+        opacity: 0.55;
+        cursor: not-allowed;
+        pointer-events: auto;
+      }
+      .rak.rak-blocked:hover {
+        background: var(--mat-sys-surface-container-lowest);
+        border-color: var(--mat-sys-outline);
+        transform: none;
       }
       .rak-top {
         display: flex;
@@ -290,24 +800,68 @@ interface LaciGroup {
       .rak-loan {
         opacity: 0.85;
       }
+      @media (max-width: 639.98px) {
+        .kabinet-panel-header {
+          height: auto;
+          padding: 12px 16px;
+        }
+        .kabinet-meta {
+          display: none;
+        }
+      }
     `,
   ],
 })
 export class SlotGridComponent implements OnInit {
   private slotSvc = inject(SlotService);
   private loanSvc = inject(LoanService);
+  private cifSvc = inject(CifService);
+  private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
   private route = inject(ActivatedRoute);
+  private destroyRef = inject(DestroyRef);
+
+  readonly maxLaciPerCabinet = MAX_LACI_PER_CABINET;
+  readonly maxCapacityPerLaci = MAX_CAPACITY_PER_LACI;
 
   slots = signal<SlotDisplay[]>([]);
   statusFilter = signal<SlotFilter>('SEMUA');
   loading = signal(true);
   busy = signal(false);
-  newLaci = 'A';
-  newRakCount = 4;
+  expandedCabinets = signal<Record<string, boolean>>({});
+  expandedLaci = signal<Record<string, boolean>>({});
 
+  searchInput = signal('');
+  searchQuery = signal('');
+  private searchSubject = new Subject<string>();
+
+  newKabinet = 'FC1';
+  newLaciCount = LACI_PER_CABINET;
+  newCapacityPerLaci = CAPACITY_PER_LACI;
+
+  isSearching = computed(() => this.searchQuery().trim().length > 0);
   emptyCount = computed(() => this.slots().filter((s) => s.status === 'KOSONG').length);
   occupiedCount = computed(() => this.slots().filter((s) => s.status === 'TERISI').length);
+
+  searchMatches = computed(() => {
+    const q = this.searchQuery().trim().toLowerCase();
+    if (!q) {
+      return { items: [] as SlotDisplay[], total: 0, truncated: false };
+    }
+    const filter = this.statusFilter();
+    const allMatches: SlotDisplay[] = [];
+    for (const s of this.slots()) {
+      if (filter !== 'SEMUA' && s.status !== filter) continue;
+      if (s.searchText.includes(q)) {
+        allMatches.push(s);
+      }
+    }
+    return {
+      items: allMatches.slice(0, MAX_SEARCH_RESULTS),
+      total: allMatches.length,
+      truncated: allMatches.length > MAX_SEARCH_RESULTS,
+    };
+  });
 
   visibleGroups = computed<LaciGroup[]>(() => {
     const grouped: Record<string, SlotDisplay[]> = {};
@@ -317,18 +871,65 @@ export class SlotGridComponent implements OnInit {
 
     const filter = this.statusFilter();
     return Object.keys(grouped)
-      .sort()
+      .sort(compareNatural)
       .map((laci) => {
         const allSlots = [...grouped[laci]].sort((a, b) => a.rak - b.rak);
+        const kabinet = resolveKabinet(allSlots[0]);
+        const label = formatLaciLabel(laci, kabinet);
         const visibleSlots =
           filter === 'SEMUA' ? allSlots : allSlots.filter((s) => s.status === filter);
         const occupiedCount = allSlots.filter((s) => s.status === 'TERISI').length;
+        const capacity = allSlots.length;
+        const hasEmpty = allSlots.some((s) => s.status === 'KOSONG');
+        const isFull = occupiedCount >= capacity || !hasEmpty;
         const occupancyPct =
-          allSlots.length > 0 ? Math.round((occupiedCount / allSlots.length) * 100) : 0;
-        return { laci, allSlots, visibleSlots, occupiedCount, occupancyPct };
+          capacity > 0 ? Math.min(100, Math.round((occupiedCount / capacity) * 100)) : 0;
+        return {
+          laci,
+          kabinet,
+          label,
+          allSlots,
+          visibleSlots,
+          occupiedCount,
+          capacity,
+          isFull,
+          occupancyPct,
+        };
       })
       .filter((group) => group.visibleSlots.length > 0);
   });
+
+  visibleCabinets = computed<KabinetGroup[]>(() => {
+    const byKabinet = new Map<string, LaciGroup[]>();
+    for (const group of this.visibleGroups()) {
+      const list = byKabinet.get(group.kabinet);
+      if (list) list.push(group);
+      else byKabinet.set(group.kabinet, [group]);
+    }
+
+    return [...byKabinet.entries()]
+      .sort(([a], [b]) => {
+        if (a === 'Lainnya') return 1;
+        if (b === 'Lainnya') return -1;
+        return compareNatural(a, b);
+      })
+      .map(([kabinet, laciGroups]) => {
+        const totalOccupied = laciGroups.reduce((sum, g) => sum + g.occupiedCount, 0);
+        const totalCapacity = laciGroups.reduce((sum, g) => sum + g.capacity, 0);
+        const occupancyPct =
+          totalCapacity > 0 ? Math.min(100, Math.round((totalOccupied / totalCapacity) * 100)) : 0;
+        const title = kabinet === 'Lainnya' ? 'Laci Tambahan' : `Filing Cabinet ${kabinet}`;
+        return { kabinet, title, laciGroups, totalOccupied, totalCapacity, occupancyPct };
+      });
+  });
+
+  constructor() {
+    this.searchSubject
+      .pipe(debounceTime(250), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
+      .subscribe((q) => {
+        this.searchQuery.set(q);
+      });
+  }
 
   async ngOnInit() {
     this.route.queryParamMap.subscribe((params) => {
@@ -342,20 +943,109 @@ export class SlotGridComponent implements OnInit {
     await this.refresh();
   }
 
+  previewLaciCount(): number {
+    const n = Number(this.newLaciCount);
+    return Number.isInteger(n) && n >= 1 ? n : 0;
+  }
+
+  previewCapacity(): number {
+    const n = Number(this.newCapacityPerLaci);
+    return Number.isInteger(n) && n >= 1 ? n : 0;
+  }
+
+  previewTotal(): number {
+    return this.previewLaciCount() * this.previewCapacity();
+  }
+
+  onSearchInput(value: string): void {
+    this.searchInput.set(value);
+    this.searchSubject.next(value);
+  }
+
+  clearSearch(): void {
+    this.searchInput.set('');
+    this.searchQuery.set('');
+    this.searchSubject.next('');
+  }
+
   onFilterChange(value: SlotFilter | undefined): void {
     this.statusFilter.set(value ?? 'SEMUA');
+  }
+
+  isCabinetExpanded(cab: KabinetGroup): boolean {
+    const explicit = this.expandedCabinets()[cab.kabinet];
+    if (explicit !== undefined) return explicit;
+    return this.visibleCabinets().length === 1 && cab.totalCapacity <= 12;
+  }
+
+  setCabinetExpanded(kabinet: string, expanded: boolean): void {
+    this.expandedCabinets.update((map) => {
+      if (map[kabinet] === expanded) return map;
+      return { ...map, [kabinet]: expanded };
+    });
+  }
+
+  shouldShowToggle(group: LaciGroup): boolean {
+    return group.allSlots.length > 12;
+  }
+
+  isExpanded(group: LaciGroup): boolean {
+    const explicit = this.expandedLaci()[group.laci];
+    if (explicit !== undefined) return explicit;
+    if (this.statusFilter() === 'TERISI' && group.visibleSlots.length <= 12) return true;
+    return group.allSlots.length <= 12;
+  }
+
+  toggleLaci(laci: string): void {
+    const current = this.visibleGroups().find((g) => g.laci === laci);
+    const next = current ? !this.isExpanded(current) : true;
+    this.expandedLaci.update((map) => ({ ...map, [laci]: next }));
   }
 
   async refresh() {
     this.loading.set(true);
     try {
-      const [slots, loans] = await Promise.all([this.slotSvc.getAll(), this.loanSvc.getAll()]);
+      const [slots, loans, cifs, allJaminan] = await Promise.all([
+        this.slotSvc.getAll(),
+        this.loanSvc.getAll(),
+        this.cifSvc.getAll(),
+        this.loanSvc.getAllJaminan?.() ?? Promise.resolve([]),
+      ]);
       const loanNumbers = new Map(loans.map((l) => [l.id, l.numberLoan]));
+      const cifNames = new Map(cifs.map((c) => [c.cif, c.nama]));
+      const jaminanTextByLoan = new Map<number, string>();
+      for (const j of allJaminan) {
+        const prev = jaminanTextByLoan.get(j.loanId) ?? '';
+        jaminanTextByLoan.set(j.loanId, `${prev} ${j.jenis} ${j.nama} ${j.nomor}`);
+      }
       this.slots.set(
-        slots.map((s) => ({
-          ...s,
-          loanNumber: s.loanId ? loanNumbers.get(s.loanId) : undefined,
-        })),
+        slots.map((s) => {
+          const kabinetName = resolveKabinet(s);
+          const laciLabel = formatLaciLabel(s.laci, kabinetName);
+          const loanNumber = s.loanId ? loanNumbers.get(s.loanId) : undefined;
+          const namaCustomer = s.cif ? cifNames.get(s.cif) : undefined;
+          const jaminanText = s.loanId ? (jaminanTextByLoan.get(s.loanId) ?? '') : '';
+          const searchText = [
+            s.kode,
+            s.laci,
+            kabinetName,
+            laciLabel,
+            s.cif ?? '',
+            namaCustomer ?? '',
+            loanNumber ?? '',
+            jaminanText,
+          ]
+            .join(' ')
+            .toLowerCase();
+          return {
+            ...s,
+            kabinetName,
+            laciLabel,
+            loanNumber,
+            namaCustomer,
+            searchText,
+          };
+        }),
       );
     } catch (error: unknown) {
       this.snack.open(errorMessage(error, 'Gagal memuat lokasi penyimpanan.'), 'OK', {
@@ -366,23 +1056,100 @@ export class SlotGridComponent implements OnInit {
     }
   }
 
-  async tambahLaci() {
+  async tambahKabinet() {
     if (this.busy()) return;
-    const laci = this.newLaci.trim().toUpperCase();
-    const count = Number(this.newRakCount);
+    const kabinet = this.newKabinet.trim().toUpperCase().replace(/\s+/g, '-');
+    const laciCount = Number(this.newLaciCount);
+    const capacityPerLaci = Number(this.newCapacityPerLaci);
     this.busy.set(true);
     try {
-      const added = await this.slotSvc.seed(laci, count);
+      const res = await this.slotSvc.seedCabinet(kabinet, laciCount, capacityPerLaci);
       await this.refresh();
       const message =
-        added > 0
-          ? `Berhasil menambah ${added} slot di laci ${laci}.`
-          : `Semua slot laci ${laci} (1-${count}) sudah ada.`;
-      this.snack.open(message, 'OK', { duration: 3000 });
+        res.added > 0
+          ? `Berhasil menambah Filing Cabinet ${kabinet} (${res.laciCount} laci × ${res.capacityPerLaci} berkas = ${res.added} posisi).`
+          : `Filing Cabinet ${kabinet} (${res.laciCount} laci × ${res.capacityPerLaci} berkas) sudah tersedia.`;
+      this.snack.open(message, 'OK', { duration: 4000 });
+      this.suggestNextKabinet(kabinet);
     } catch (error: unknown) {
-      this.snack.open(errorMessage(error, 'Gagal menambah slot.'), 'OK', { duration: 5000 });
+      this.snack.open(errorMessage(error, 'Gagal menambah Filing Cabinet.'), 'OK', {
+        duration: 5000,
+      });
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  async hapusLaci(group: LaciGroup) {
+    if (this.busy() || group.occupiedCount > 0) return;
+    const confirmed = await firstValueFrom(
+      this.dialog
+        .open(ConfirmDialogComponent, {
+          width: '420px',
+          data: {
+            title: `Hapus ${group.label}`,
+            message: `Seluruh ${group.allSlots.length} posisi kosong di ${group.label} (${group.laci}) akan dihapus.`,
+            confirmLabel: 'Hapus Laci',
+            tone: 'warn',
+            icon: 'delete',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!confirmed) return;
+
+    this.busy.set(true);
+    try {
+      const removed = await this.slotSvc.deleteLaci(group.laci);
+      await this.refresh();
+      this.snack.open(`${group.label} (${removed} posisi) berhasil dihapus.`, 'OK', {
+        duration: 3000,
+      });
+    } catch (error: unknown) {
+      this.snack.open(errorMessage(error, 'Gagal menghapus laci.'), 'OK', { duration: 5000 });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async hapusKabinet(cab: KabinetGroup) {
+    if (this.busy() || cab.totalOccupied > 0) return;
+    const confirmed = await firstValueFrom(
+      this.dialog
+        .open(ConfirmDialogComponent, {
+          width: '420px',
+          data: {
+            title: `Hapus ${cab.title}`,
+            message: `Seluruh ${cab.laciGroups.length} laci kosong (${cab.totalCapacity} posisi) di ${cab.title} akan dihapus.`,
+            confirmLabel: 'Hapus',
+            tone: 'warn',
+            icon: 'delete',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!confirmed) return;
+
+    this.busy.set(true);
+    try {
+      const removed = await this.slotSvc.deleteKabinet(cab.kabinet);
+      await this.refresh();
+      this.snack.open(`${cab.title} (${removed} posisi) berhasil dihapus.`, 'OK', {
+        duration: 3000,
+      });
+    } catch (error: unknown) {
+      this.snack.open(errorMessage(error, 'Gagal menghapus Filing Cabinet.'), 'OK', {
+        duration: 5000,
+      });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private suggestNextKabinet(current: string): void {
+    const match = /^(.*?)(\d+)$/.exec(current);
+    if (match) {
+      this.newKabinet = `${match[1]}${Number(match[2]) + 1}`;
     }
   }
 }

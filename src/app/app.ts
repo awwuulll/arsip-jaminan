@@ -43,6 +43,7 @@ export class AppComponent {
     { link: '/loans', icon: 'description', label: 'Daftar Pinjaman' },
     { link: '/loans/new', icon: 'add_box', label: 'Input Berkas' },
     { link: '/slots', icon: 'inventory_2', label: 'Lokasi Penyimpanan' },
+    { link: '/riwayat', icon: 'history', label: 'Riwayat Aktivitas' },
     { link: '/backup', icon: 'backup', label: 'Backup & Restore' },
   ];
 

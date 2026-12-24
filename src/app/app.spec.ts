@@ -30,13 +30,13 @@ describe('AppComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('should render the title and five navigation links', () => {
+  it('should render the title and six navigation links', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
 
     expect(el.querySelector('mat-toolbar')?.textContent).toContain('Arsip Jaminan');
-    expect(el.querySelectorAll('mat-nav-list a').length).toBe(5);
+    expect(el.querySelectorAll('mat-nav-list a').length).toBe(6);
   });
 
   it('menyorot Daftar Pinjaman saat membuka detail pinjaman, dan Input Berkas saat di /loans/new', async () => {

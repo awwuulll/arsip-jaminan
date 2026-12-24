@@ -1,6 +1,17 @@
-import { Cif, Jaminan, JenisBerkas, JenisJaminan, Loan, Slot, StatusLoan } from '../models';
+import {
+  AuditAction,
+  AuditLog,
+  Cif,
+  Jaminan,
+  JenisBerkas,
+  JenisJaminan,
+  Loan,
+  Slot,
+  StatusLoan,
+} from '../models';
 
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
+export const SUPPORTED_BACKUP_VERSIONS = [1, 2] as const;
 export const BACKUP_APP = 'arsip-jaminan';
 
 export interface BackupCounts {
@@ -19,12 +30,14 @@ export interface BackupData {
   loans: Loan[];
   jaminan: Jaminan[];
   slots: Slot[];
+  auditLogs?: AuditLog[];
 }
 
 const JENIS_JAMINAN: JenisJaminan[] = ['SK 100', 'SK 80', 'SK Aktif', 'SK Taspen'];
 const JENIS_BERKAS: JenisBerkas[] = ['ASLI', 'COPY'];
 const STATUS_LOAN: StatusLoan[] = ['AKTIF', 'LUNAS'];
 const STATUS_SLOT: Slot['status'][] = ['KOSONG', 'TERISI'];
+const AUDIT_ACTIONS: AuditAction[] = ['INPUT', 'EDIT', 'PINDAH_LACI', 'LUNAS', 'HAPUS'];
 
 function fail(message: string): never {
   throw new Error(message);
@@ -162,9 +175,9 @@ export function parseBackup(json: string): BackupData {
     fail('File ini bukan backup aplikasi Arsip Jaminan.');
   }
   const version = raw['version'];
-  if (version !== BACKUP_VERSION) {
+  if (typeof version !== 'number' || !SUPPORTED_BACKUP_VERSIONS.includes(version as 1 | 2)) {
     fail(
-      `Versi backup ${String(version)} tidak didukung. Aplikasi ini memakai versi ${BACKUP_VERSION}.`,
+      `Versi backup ${String(version)} tidak didukung. Aplikasi ini mendukung versi ${SUPPORTED_BACKUP_VERSIONS.join(' atau ')}.`,
     );
   }
 
@@ -228,6 +241,7 @@ export function parseBackup(json: string): BackupData {
     if (!isRecord(item)) fail(`${where}: bukan objek.`);
     return {
       kode: text(item, 'kode', where),
+      kabinet: optionalText(item, 'kabinet', where)?.trim() || undefined,
       laci: text(item, 'laci', where),
       rak: positiveInteger(item, 'rak', where),
       status: oneOf(item, 'status', STATUS_SLOT, where),
@@ -315,6 +329,28 @@ export function parseBackup(json: string): BackupData {
     }
   }
 
+  const rawAudit = raw['auditLogs'];
+  let auditLogs: AuditLog[] = [];
+  if (rawAudit !== undefined && rawAudit !== null) {
+    if (!Array.isArray(rawAudit)) {
+      fail('File backup tidak valid: bagian "auditLogs" harus berupa daftar.');
+    }
+    auditLogs = rawAudit.map((item, index) => {
+      const where = `Riwayat aktivitas #${index + 1}`;
+      if (!isRecord(item)) fail(`${where}: bukan objek.`);
+      return {
+        id: optionalPositiveInteger(item, 'id', where),
+        action: oneOf(item, 'action', AUDIT_ACTIONS, where),
+        loanId: optionalPositiveInteger(item, 'loanId', where),
+        numberLoan: text(item, 'numberLoan', where),
+        cif: text(item, 'cif', where),
+        summary: text(item, 'summary', where),
+        reason: optionalText(item, 'reason', where)?.trim() || undefined,
+        createdAt: toDate(item['createdAt'], where, 'createdAt'),
+      };
+    });
+  }
+
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
@@ -329,5 +365,6 @@ export function parseBackup(json: string): BackupData {
     loans,
     jaminan,
     slots,
+    ...(auditLogs.length > 0 ? { auditLogs } : {}),
   };
 }

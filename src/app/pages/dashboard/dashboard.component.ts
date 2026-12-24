@@ -197,6 +197,106 @@ const BACKUP_REMINDER_DAYS = 7;
           }
         </section>
       </div>
+
+      <div class="insights-grid">
+        <section class="m3-card-elevated panel-card">
+          <div class="panel-head">
+            <div>
+              <h2 class="section-title">Ringkasan Jenis Jaminan</h2>
+              <p class="muted-text panel-desc">
+                Jumlah dokumen jaminan pada pinjaman aktif ({{ totalJaminanAktif() }} dokumen).
+              </p>
+            </div>
+            <span class="stat-icon tertiary">
+              <mat-icon>description</mat-icon>
+            </span>
+          </div>
+
+          <div class="jenis-list">
+            @for (item of stats().jaminanByJenis; track item.jenis) {
+              <a
+                class="jenis-row"
+                routerLink="/loans"
+                [queryParams]="{ jenis: item.jenis }"
+              >
+                <div class="jenis-main">
+                  <strong>{{ item.jenis }}</strong>
+                  <span class="muted-text tabular-nums">
+                    Asli: {{ item.asli }} · Copy: {{ item.copy }}
+                  </span>
+                </div>
+                <div class="jenis-meta">
+                  <span class="jenis-total tabular-nums">{{ item.total }}</span>
+                  <mat-icon class="stat-arrow">chevron_right</mat-icon>
+                </div>
+              </a>
+            }
+          </div>
+        </section>
+
+        <section class="m3-card-elevated panel-card">
+          <div class="panel-head">
+            <div>
+              <h2 class="section-title">Laci Hampir Penuh</h2>
+              <p class="muted-text panel-desc">
+                Laci dengan keterisian &ge; 80% atau sudah penuh.
+              </p>
+            </div>
+            <a matButton="text" routerLink="/slots">Kelola Laci</a>
+          </div>
+
+          @if (loading()) {
+            <p class="muted-text">Memeriksa kapasitas laci…</p>
+          } @else if (stats().nearlyFullLaci.length === 0) {
+            <div class="empty-state compact-empty">
+              <span class="empty-icon">
+                <mat-icon>check_circle</mat-icon>
+              </span>
+              <h3>
+                @if (totalSlots() === 0) {
+                  Belum ada laci dibuat
+                } @else {
+                  Semua laci masih longgar
+                }
+              </h3>
+              <p>
+                @if (totalSlots() === 0) {
+                  Tambahkan Filing Cabinet di halaman Lokasi Arsip untuk mulai menyimpan berkas.
+                } @else {
+                  Belum ada laci yang mencapai 80% kapasitas.
+                }
+              </p>
+            </div>
+          } @else {
+            <div class="laci-alert-list">
+              @for (laci of stats().nearlyFullLaci; track laci.laci) {
+                <div class="laci-alert-item" [class.full]="laci.isFull">
+                  <div class="laci-alert-top">
+                    <div class="laci-alert-title">
+                      <strong>{{ laci.laci }}</strong>
+                      <span class="muted-text">{{ laci.kabinet }} · {{ laci.label }}</span>
+                    </div>
+                    <span class="status-badge" [class.danger]="laci.isFull" [class.warn]="!laci.isFull">
+                      {{ laci.isFull ? 'PENUH' : 'HAMPIR PENUH' }}
+                    </span>
+                  </div>
+                  <div class="capacity-head">
+                    <span class="muted-text tabular-nums">
+                      {{ laci.occupiedCount }} / {{ laci.capacity }} berkas
+                    </span>
+                    <strong class="tabular-nums">{{ laci.occupancyPct }}%</strong>
+                  </div>
+                  <mat-progress-bar
+                    mode="determinate"
+                    [value]="laci.occupancyPct"
+                    [class.bar-danger]="laci.isFull"
+                  />
+                </div>
+              }
+            </div>
+          }
+        </section>
+      </div>
     </div>
   `,
   styles: [
@@ -375,6 +475,97 @@ const BACKUP_REMINDER_DAYS = 7;
       .compact-empty {
         padding: 24px 16px;
       }
+      .insights-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 20px;
+        margin-top: 20px;
+      }
+      .jenis-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .jenis-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        text-decoration: none;
+        color: var(--mat-sys-on-surface);
+        background: var(--mat-sys-surface-container-low);
+        border: 1px solid transparent;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+      .jenis-row:hover {
+        background: var(--mat-sys-surface-container);
+        border-color: var(--mat-sys-outline-variant);
+      }
+      .jenis-main {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .jenis-main span {
+        font: var(--mat-sys-body-small);
+      }
+      .jenis-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .jenis-total {
+        font: var(--mat-sys-title-medium);
+        font-weight: 700;
+        color: var(--mat-sys-primary);
+      }
+      .laci-alert-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .laci-alert-item {
+        padding: 12px 14px;
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        background: var(--mat-sys-surface-container-low);
+        border: 1px solid var(--mat-sys-outline-variant);
+      }
+      .laci-alert-item.full {
+        border-color: var(--mat-sys-error);
+        background: color-mix(in srgb, var(--mat-sys-error-container) 35%, transparent);
+      }
+      .laci-alert-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .laci-alert-title {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .laci-alert-title span {
+        font: var(--mat-sys-body-small);
+      }
+      .status-badge.danger {
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+      }
+      .status-badge.warn {
+        background: var(--mat-sys-tertiary-container);
+        color: var(--mat-sys-on-tertiary-container);
+      }
+      .bar-danger {
+        --mat-progress-bar-active-indicator-color: var(--mat-sys-error);
+      }
     `,
   ],
 })
@@ -390,6 +581,8 @@ export class DashboardComponent implements OnInit {
     kosong: 0,
     totalPlafonAktif: 0,
     recentLoans: [],
+    jaminanByJenis: [],
+    nearlyFullLaci: [],
   });
   loading = signal(true);
   error = signal<string | null>(null);
@@ -400,6 +593,9 @@ export class DashboardComponent implements OnInit {
     const total = this.totalSlots();
     return total > 0 ? Math.round((this.stats().terpakai / total) * 100) : 0;
   });
+  totalJaminanAktif = computed(() =>
+    this.stats().jaminanByJenis.reduce((sum, item) => sum + item.total, 0),
+  );
 
   async ngOnInit() {
     this.checkBackupReminder();

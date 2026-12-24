@@ -67,5 +67,32 @@ describe('DashboardService', () => {
       totalPlafonAktif: 2_000_000,
     });
     expect(stats.recentLoans).toHaveLength(2);
+    // Hanya jaminan dari pinjaman AKTIF (L-2: SK 80 COPY) yang dihitung
+    expect(stats.jaminanByJenis).toEqual([
+      { jenis: 'SK 100', total: 0, asli: 0, copy: 0 },
+      { jenis: 'SK 80', total: 1, asli: 0, copy: 1 },
+      { jenis: 'SK Aktif', total: 0, asli: 0, copy: 0 },
+      { jenis: 'SK Taspen', total: 0, asli: 0, copy: 0 },
+    ]);
+    expect(stats.nearlyFullLaci).toHaveLength(0);
+  });
+
+  it('menandai laci yang terisi >= 80% atau penuh dalam nearlyFullLaci', async () => {
+    await slotSvc.seed('B', 5);
+    await slotSvc.seed('C', 2);
+    await db.slots.bulkUpdate([
+      { key: 'B-1', changes: { status: 'TERISI' } },
+      { key: 'B-2', changes: { status: 'TERISI' } },
+      { key: 'B-3', changes: { status: 'TERISI' } },
+      { key: 'B-4', changes: { status: 'TERISI' } },
+      { key: 'C-1', changes: { status: 'TERISI' } },
+      { key: 'C-2', changes: { status: 'TERISI' } },
+    ]);
+
+    const stats = await dashboardSvc.getStats();
+    expect(stats.nearlyFullLaci.map((l) => [l.laci, l.occupancyPct, l.isFull])).toEqual([
+      ['C', 100, true],
+      ['B', 80, false],
+    ]);
   });
 });

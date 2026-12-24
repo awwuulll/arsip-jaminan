@@ -44,6 +44,25 @@ textarea {
   font-family: inherit;
 }
 
+// @fontsource/material-icons hanya mendeklarasikan @font-face 'Material Icons'
+// tanpa kelas .material-icons yang dibutuhkan oleh <mat-icon>.
+.material-icons {
+  font-family: 'Material Icons';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: 'liga';
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+}
+
 // ============================================================================
 // Utilitas Bersama Material Design 3
 // ============================================================================
@@ -210,4 +229,40 @@ textarea {
 
 .muted-text {
   color: var(--mat-sys-on-surface-variant);
+}
+
+// ============================================================================
+// Utilitas Cetak Label Berkas
+// ============================================================================
+.print-only {
+  display: none;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    height: auto !important;
+  }
+
+  .app-shell,
+  .mat-sidenav-container,
+  .mat-sidenav-content {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .top-app-bar,
+  .sidenav,
+  .no-print {
+    display: none !important;
+  }
+
+  .main-content {
+    padding: 0 !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
 }

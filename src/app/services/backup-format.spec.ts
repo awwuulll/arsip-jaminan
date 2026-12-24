@@ -172,4 +172,35 @@ describe('parseBackup', () => {
     expect(kedua.loans[0].createdAt.toISOString()).toBe('2026-01-01T00:00:00.000Z');
     expect(kedua.slots[0].occupiedAt?.toISOString()).toBe('2026-01-01T00:00:00.000Z');
   });
+
+  it('tetap menerima backup versi 1 tanpa auditLogs', () => {
+    const fileV1 = { ...validFile(), version: 1 };
+    const parsed = parseBackup(JSON.stringify(fileV1));
+
+    expect(parsed.counts).toEqual({ cif: 1, loans: 1, jaminan: 1, slots: 1 });
+    expect(parsed.auditLogs).toBeUndefined();
+  });
+
+  it('memvalidasi dan mengembalikan auditLogs sebagai Date pada backup versi 2', () => {
+    const file = {
+      ...validFile(),
+      auditLogs: [
+        {
+          id: 1,
+          action: 'INPUT',
+          loanId: 7,
+          numberLoan: 'L-1',
+          cif: 'C1',
+          summary: 'Input berkas baru di A-1',
+          reason: 'Berkas lengkap',
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const parsed = parseBackup(JSON.stringify(file));
+    expect(parsed.auditLogs).toHaveLength(1);
+    expect(parsed.auditLogs?.[0].createdAt).toBeInstanceOf(Date);
+    expect(parsed.auditLogs?.[0].reason).toBe('Berkas lengkap');
+  });
 });

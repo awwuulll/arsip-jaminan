@@ -21,12 +21,13 @@ export class BackupService {
 
   /** Seluruh isi database dalam bentuk objek siap disimpan sebagai JSON. */
   async snapshot(): Promise<BackupData> {
-    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, async () => {
-      const [cif, loans, jaminan, slots] = await Promise.all([
+    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, db.auditLogs, async () => {
+      const [cif, loans, jaminan, slots, auditLogs] = await Promise.all([
         db.cif.toArray(),
         db.loans.toArray(),
         db.jaminan.toArray(),
         db.slots.toArray(),
+        db.auditLogs.toArray(),
       ]);
       return {
         app: BACKUP_APP,
@@ -42,6 +43,7 @@ export class BackupService {
         loans,
         jaminan,
         slots,
+        auditLogs,
       };
     });
   }
@@ -66,13 +68,30 @@ export class BackupService {
 
   /** Ganti seluruh isi database dengan data backup yang sudah lolos validasi. */
   async applyImport(data: BackupData): Promise<BackupCounts> {
-    await db.transaction('rw', db.cif, db.loans, db.jaminan, db.slots, async () => {
-      await Promise.all([db.cif.clear(), db.loans.clear(), db.jaminan.clear(), db.slots.clear()]);
-      await db.cif.bulkAdd(data.cif);
-      await db.loans.bulkAdd(data.loans);
-      await db.jaminan.bulkAdd(data.jaminan);
-      await db.slots.bulkAdd(data.slots);
-    });
+    await db.transaction(
+      'rw',
+      db.cif,
+      db.loans,
+      db.jaminan,
+      db.slots,
+      db.auditLogs,
+      async () => {
+        await Promise.all([
+          db.cif.clear(),
+          db.loans.clear(),
+          db.jaminan.clear(),
+          db.slots.clear(),
+          db.auditLogs.clear(),
+        ]);
+        await db.cif.bulkAdd(data.cif);
+        await db.loans.bulkAdd(data.loans);
+        await db.jaminan.bulkAdd(data.jaminan);
+        await db.slots.bulkAdd(data.slots);
+        if (data.auditLogs?.length) {
+          await db.auditLogs.bulkAdd(data.auditLogs);
+        }
+      },
+    );
     return data.counts;
   }
 

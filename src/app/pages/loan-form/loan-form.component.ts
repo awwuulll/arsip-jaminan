@@ -15,12 +15,23 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { startWith } from 'rxjs';
-import { Cif, Jaminan, JenisBerkas, JenisJaminan, Slot } from '../../models';
+import { Cif, Jaminan, JenisBerkas, JenisJaminan, Slot, StatusLoan } from '../../models';
 import { CifService } from '../../services/cif.service';
 import { LoanService } from '../../services/loan.service';
-import { SlotService } from '../../services/slot.service';
+import {
+  LaciSummary,
+  SlotService,
+  buildLaciSummaries,
+  compareNatural,
+} from '../../services/slot.service';
 import { errorMessage } from '../../utils/error-message';
 import { notBlankValidator, toValidDate, validDateValidator } from '../../utils/validators';
+
+interface CabinetOptionGroup {
+  kabinet: string;
+  title: string;
+  laciList: LaciSummary[];
+}
 
 interface JaminanFormValue {
   jenis: JenisJaminan;
@@ -66,7 +77,15 @@ export class LoanFormComponent implements OnInit {
   jenisJaminanList: JenisJaminan[] = ['SK 100', 'SK 80', 'SK Aktif', 'SK Taspen'];
   jenisBerkasList: JenisBerkas[] = ['ASLI', 'COPY'];
 
-  availableSlots = signal<Slot[]>([]);
+  editLoanId = signal<number | null>(null);
+  editingStatus = signal<StatusLoan>('AKTIF');
+  originalSlotKode = signal<string | null>(null);
+  originalLaci = signal<string | null>(null);
+
+  isEditMode = computed(() => this.editLoanId() !== null);
+
+  allSlots = signal<Slot[]>([]);
+  selectedLaci = signal<string>('');
   existingCifs = signal<Cif[]>([]);
   slotsLoading = signal(true);
   saving = signal(false);
@@ -80,7 +99,55 @@ export class LoanFormComponent implements OnInit {
     nomorPerjanjianKredit: ['', [Validators.required, notBlankValidator]],
     plafon: [0, [Validators.required, Validators.min(1)]],
     slotKode: ['', Validators.required],
+    reason: [''],
     jaminan: this.fb.array([]),
+  });
+
+  laciSummaries = computed<LaciSummary[]>(() => {
+    const base = buildLaciSummaries(this.allSlots());
+    const origLaci = this.originalLaci();
+    const origSlot = this.originalSlotKode();
+    if (!this.isEditMode() || this.editingStatus() !== 'AKTIF' || !origLaci || !origSlot) {
+      return base;
+    }
+    return base.map((item) => {
+      if (item.laci === origLaci && item.isFull) {
+        return {
+          ...item,
+          isFull: false,
+          firstEmptyKode: origSlot,
+        };
+      }
+      return item;
+    });
+  });
+
+  availableLaciCount = computed(() => this.laciSummaries().filter((l) => !l.isFull).length);
+
+  cabinetOptions = computed<CabinetOptionGroup[]>(() => {
+    const byKabinet = new Map<string, LaciSummary[]>();
+    for (const summary of this.laciSummaries()) {
+      const list = byKabinet.get(summary.kabinet);
+      if (list) list.push(summary);
+      else byKabinet.set(summary.kabinet, [summary]);
+    }
+    return [...byKabinet.entries()]
+      .sort(([a], [b]) => {
+        if (a === 'Lainnya') return 1;
+        if (b === 'Lainnya') return -1;
+        return compareNatural(a, b);
+      })
+      .map(([kabinet, laciList]) => ({
+        kabinet,
+        title: kabinet === 'Lainnya' ? 'Laci Tambahan' : `Filing Cabinet ${kabinet}`,
+        laciList,
+      }));
+  });
+
+  selectedLaciSummary = computed<LaciSummary | null>(() => {
+    const laci = this.selectedLaci();
+    if (!laci) return null;
+    return this.laciSummaries().find((item) => item.laci === laci) ?? null;
   });
 
   private cifInput = toSignal(
@@ -119,20 +186,117 @@ export class LoanFormComponent implements OnInit {
 
   async ngOnInit() {
     try {
-      const [slots, cifs] = await Promise.all([this.slotSvc.getAvailable(), this.cifSvc.getAll()]);
-      const sortedSlots = [...slots].sort((a, b) => a.laci.localeCompare(b.laci) || a.rak - b.rak);
-      this.availableSlots.set(sortedSlots);
+      const [slots, cifs] = await Promise.all([this.slotSvc.getAll(), this.cifSvc.getAll()]);
+      this.allSlots.set(slots);
       this.existingCifs.set([...cifs].sort((a, b) => a.cif.localeCompare(b.cif)));
 
+      const idParam = this.route.snapshot.paramMap.get('id');
+      if (idParam) {
+        const id = Number(idParam);
+        if (!Number.isFinite(id) || id <= 0) {
+          this.snack.open('ID pinjaman tidak valid.', 'OK', { duration: 4000 });
+          await this.router.navigate(['/loans']);
+          return;
+        }
+        await this.loadForEdit(id, slots);
+        return;
+      }
+
+      const summaries = buildLaciSummaries(slots);
       const preselectedSlot = this.route.snapshot.queryParamMap.get('slot');
-      if (preselectedSlot && sortedSlots.some((s) => s.kode === preselectedSlot)) {
-        this.form.controls.slotKode.setValue(preselectedSlot);
+      const preselectedLaci = this.route.snapshot.queryParamMap.get('laci');
+
+      if (preselectedSlot) {
+        const slot = slots.find((s) => s.kode === preselectedSlot && s.status === 'KOSONG');
+        const summary = slot ? summaries.find((item) => item.laci === slot.laci) : undefined;
+        if (slot && summary && !summary.isFull) {
+          this.selectedLaci.set(slot.laci);
+          this.form.controls.slotKode.setValue(slot.kode);
+        }
+      } else if (preselectedLaci) {
+        const summary = summaries.find((item) => item.laci === preselectedLaci);
+        if (summary && !summary.isFull && summary.firstEmptyKode) {
+          this.selectedLaci.set(summary.laci);
+          this.form.controls.slotKode.setValue(summary.firstEmptyKode);
+        }
       }
     } catch (error: unknown) {
-      this.snack.open(errorMessage(error, 'Gagal memuat daftar slot.'), 'OK', { duration: 5000 });
+      this.snack.open(errorMessage(error, 'Gagal memuat data formulir.'), 'OK', {
+        duration: 5000,
+      });
     } finally {
       this.slotsLoading.set(false);
     }
+  }
+
+  private async loadForEdit(id: number, slots: Slot[]): Promise<void> {
+    const detail = await this.loanSvc.getDetail(id);
+    this.editLoanId.set(id);
+    this.editingStatus.set(detail.loan.status);
+    this.originalSlotKode.set(detail.loan.slotKode ?? null);
+
+    const currentSlot = detail.loan.slotKode
+      ? slots.find((s) => s.kode === detail.loan.slotKode)
+      : undefined;
+    this.originalLaci.set(currentSlot?.laci ?? null);
+
+    if (detail.loan.status === 'LUNAS') {
+      this.form.controls.slotKode.clearValidators();
+      this.form.controls.slotKode.updateValueAndValidity();
+    } else if (currentSlot) {
+      this.selectedLaci.set(currentSlot.laci);
+    }
+
+    this.form.patchValue({
+      cif: detail.loan.cif,
+      namaCustomer: detail.cif?.nama ?? '',
+      numberLoan: detail.loan.numberLoan,
+      namaKreditur: detail.loan.namaKreditur,
+      tanggalPerjanjianKredit: toValidDate(detail.loan.tanggalPerjanjianKredit) ?? new Date(),
+      nomorPerjanjianKredit: detail.loan.nomorPerjanjianKredit,
+      plafon: detail.loan.plafon,
+      slotKode: detail.loan.slotKode ?? '',
+      reason: '',
+    });
+
+    this.jaminanArray.clear();
+    if (detail.jaminan.length > 0) {
+      for (const j of detail.jaminan) {
+        this.jaminanArray.push(
+          this.fb.group({
+            jenis: [j.jenis, Validators.required],
+            nama: [j.nama, [Validators.required, notBlankValidator]],
+            nomor: [j.nomor, [Validators.required, notBlankValidator]],
+            tanggalSk: [toValidDate(j.tanggalSk) ?? new Date(), [Validators.required, validDateValidator]],
+            jenisBerkas: [j.jenisBerkas, Validators.required],
+          }),
+        );
+      }
+    } else {
+      this.addJaminan();
+    }
+  }
+
+  onSelectLaci(laciKode: string): void {
+    const origLaci = this.originalLaci();
+    const origSlot = this.originalSlotKode();
+    if (this.isEditMode() && this.editingStatus() === 'AKTIF' && origLaci === laciKode && origSlot) {
+      this.selectedLaci.set(laciKode);
+      this.form.controls.slotKode.setValue(origSlot);
+      this.form.controls.slotKode.setErrors(null);
+      return;
+    }
+
+    const summary = this.laciSummaries().find((item) => item.laci === laciKode);
+    if (!summary || summary.isFull || !summary.firstEmptyKode) {
+      this.selectedLaci.set('');
+      this.form.controls.slotKode.setValue('');
+      this.form.controls.slotKode.markAsTouched();
+      return;
+    }
+    this.selectedLaci.set(summary.laci);
+    this.form.controls.slotKode.setValue(summary.firstEmptyKode);
+    this.form.controls.slotKode.setErrors(null);
   }
 
   get jaminanArray() {
@@ -197,20 +361,49 @@ export class LoanFormComponent implements OnInit {
 
     this.saving.set(true);
     try {
-      await this.loanSvc.createLoan({
-        cif: v.cif!.trim(),
-        namaCustomer: v.namaCustomer?.trim() || undefined,
-        numberLoan: v.numberLoan!.trim(),
-        namaKreditur: v.namaKreditur!.trim(),
-        tanggalPerjanjianKredit: tglPerjanjian.toISOString(),
-        nomorPerjanjianKredit: v.nomorPerjanjianKredit!.trim(),
-        plafon: Number(v.plafon),
-        slotKode: v.slotKode!,
-        jaminan,
-      });
-      this.snack.open('Berkas berhasil disimpan', 'OK', { duration: 3000 });
-      await this.router.navigate(['/loans']);
-    } catch (error) {
+      const editId = this.editLoanId();
+      if (editId !== null) {
+        await this.loanSvc.updateLoan(editId, {
+          cif: v.cif!.trim(),
+          namaCustomer: v.namaCustomer?.trim() || undefined,
+          numberLoan: v.numberLoan!.trim(),
+          namaKreditur: v.namaKreditur!.trim(),
+          tanggalPerjanjianKredit: tglPerjanjian.toISOString(),
+          nomorPerjanjianKredit: v.nomorPerjanjianKredit!.trim(),
+          plafon: Number(v.plafon),
+          slotKode: this.editingStatus() === 'AKTIF' ? v.slotKode || undefined : undefined,
+          reason: v.reason?.trim() || undefined,
+          jaminan,
+        });
+        const moved =
+          this.editingStatus() === 'AKTIF' &&
+          this.originalSlotKode() &&
+          v.slotKode &&
+          this.originalSlotKode() !== v.slotKode;
+        this.snack.open(
+          moved
+            ? `Perubahan disimpan. Berkas dipindah ke ${v.slotKode}.`
+            : 'Perubahan berkas berhasil disimpan.',
+          'OK',
+          { duration: 3000 },
+        );
+        await this.router.navigate(['/loans', editId]);
+      } else {
+        await this.loanSvc.createLoan({
+          cif: v.cif!.trim(),
+          namaCustomer: v.namaCustomer?.trim() || undefined,
+          numberLoan: v.numberLoan!.trim(),
+          namaKreditur: v.namaKreditur!.trim(),
+          tanggalPerjanjianKredit: tglPerjanjian.toISOString(),
+          nomorPerjanjianKredit: v.nomorPerjanjianKredit!.trim(),
+          plafon: Number(v.plafon),
+          slotKode: v.slotKode!,
+          jaminan,
+        });
+        this.snack.open('Berkas berhasil disimpan', 'OK', { duration: 3000 });
+        await this.router.navigate(['/loans']);
+      }
+    } catch (error: unknown) {
       this.snack.open(errorMessage(error, 'Gagal menyimpan'), 'OK', { duration: 5000 });
     } finally {
       this.saving.set(false);
