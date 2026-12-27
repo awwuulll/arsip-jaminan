@@ -7,6 +7,7 @@ import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatButtonModule } from '@angular/material/button';
 import { provideNativeDateAdapter } from '@angular/material/core';
 import { MatDatepickerModule } from '@angular/material/datepicker';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MAT_FORM_FIELD_DEFAULT_OPTIONS, MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -14,7 +15,11 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { startWith } from 'rxjs';
+import { firstValueFrom, startWith } from 'rxjs';
+import {
+  LoanConfirmDialogComponent,
+  LoanConfirmDialogData,
+} from '../../components/loan-confirm-dialog/loan-confirm-dialog.component';
 import {
   Cif,
   EditLoanSnapshot,
@@ -77,6 +82,7 @@ interface JaminanFormValue {
     MatSelectModule,
     MatButtonModule,
     MatDatepickerModule,
+    MatDialogModule,
     MatIconModule,
     MatProgressBarModule,
     MatSnackBarModule,
@@ -92,6 +98,7 @@ export class LoanFormComponent implements OnInit {
   private cifSvc = inject(CifService);
   private auth = inject(AuthService);
   private editReqSvc = inject(EditRequestService);
+  private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
@@ -117,7 +124,7 @@ export class LoanFormComponent implements OnInit {
 
   form = this.fb.group({
     cif: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
-    namaCustomer: ['', [Validators.required, notBlankValidator]],
+    namaCustomer: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
     numberLoan: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
     namaKreditur: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
     tanggalPerjanjianKredit: [new Date(), [Validators.required, validDateValidator]],
@@ -327,7 +334,7 @@ export class LoanFormComponent implements OnInit {
         this.jaminanArray.push(
           this.fb.group({
             jenis: [j.jenis, Validators.required],
-            nama: [j.nama, [Validators.required, notBlankValidator]],
+            nama: [j.nama, [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
             nomor: [j.nomor, [Validators.required, notBlankValidator]],
             tanggalSk: [toValidDate(j.tanggalSk) ?? new Date(), [Validators.required, validDateValidator]],
             jenisBerkas: [j.jenisBerkas, Validators.required],
@@ -381,7 +388,7 @@ export class LoanFormComponent implements OnInit {
     }
   }
 
-  onAlphabeticInput(controlName: 'namaKreditur', event: Event): void {
+  onAlphabeticInput(controlName: 'namaKreditur' | 'namaCustomer', event: Event): void {
     const input = event.target as HTMLInputElement;
     const sanitized = input.value.replace(/[^A-Za-z\s]+/g, '');
     if (input.value !== sanitized) {
@@ -390,11 +397,20 @@ export class LoanFormComponent implements OnInit {
     }
   }
 
+  onJaminanNameInput(index: number, event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const sanitized = input.value.replace(/[^A-Za-z\s]+/g, '');
+    if (input.value !== sanitized) {
+      input.value = sanitized;
+      this.jaminanArray.at(index).get('nama')?.setValue(sanitized);
+    }
+  }
+
   addJaminan() {
     this.jaminanArray.push(
       this.fb.group({
         jenis: ['SK 100', Validators.required],
-        nama: ['', [Validators.required, notBlankValidator]],
+        nama: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
         nomor: ['', [Validators.required, notBlankValidator]],
         tanggalSk: [new Date(), [Validators.required, validDateValidator]],
         jenisBerkas: ['ASLI', Validators.required],
@@ -439,9 +455,41 @@ export class LoanFormComponent implements OnInit {
       });
     }
 
+    const editId = this.editLoanId();
+    if (editId === null) {
+      const selectedSummary = this.selectedLaciSummary();
+      const confirmed = await firstValueFrom(
+        this.dialog
+          .open<LoanConfirmDialogComponent, LoanConfirmDialogData, boolean>(
+            LoanConfirmDialogComponent,
+            {
+              width: '680px',
+              maxWidth: '95vw',
+              data: {
+                cif: v.cif!.trim(),
+                namaCustomer: v.namaCustomer?.trim() ?? '',
+                numberLoan: v.numberLoan!.trim(),
+                namaKreditur: v.namaKreditur!.trim(),
+                tanggalPerjanjianKredit: tglPerjanjian,
+                nomorPerjanjianKredit: v.nomorPerjanjianKredit!.trim(),
+                plafon: Number(v.plafon),
+                slotKode: v.slotKode!,
+                laciLabel: selectedSummary
+                  ? `${selectedSummary.kabinet} · ${selectedSummary.label}`
+                  : undefined,
+                jaminan,
+              },
+            },
+          )
+          .afterClosed(),
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
     this.saving.set(true);
     try {
-      const editId = this.editLoanId();
       if (editId !== null) {
         const afterPayload: EditLoanSnapshot = {
           cif: v.cif!.trim(),

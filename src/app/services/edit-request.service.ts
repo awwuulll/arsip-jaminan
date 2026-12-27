@@ -1,11 +1,29 @@
-import { Injectable, signal } from '@angular/core';
-import { db } from '../db/app.db';
+import { Injectable, inject, signal } from '@angular/core';
+import {
+  collection,
+  getDocs,
+  limit,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
+} from 'firebase/firestore';
+import { auth, db, stripUndefined } from '../firebase/firebase';
+import { OperationType, handleFirestoreError } from '../firebase/firestore-errors';
+import {
+  COLLECTIONS,
+  editRequestDocRef,
+  mapEditRequest,
+  readCountersInTx,
+  writeCountersInTx,
+} from '../firebase/firestore-mappers';
 import {
   EditChangeItem,
   EditJaminanSnapshot,
   EditLoanSnapshot,
   EditRequest,
 } from '../models';
+import { AuthService } from './auth.service';
 
 export interface SubmitEditForApprovalInput {
   loanId: number;
@@ -94,145 +112,259 @@ export function computeLoanDiff(
 
 @Injectable({ providedIn: 'root' })
 export class EditRequestService {
+  private readonly authSvc = inject(AuthService);
   readonly pendingCount = signal(0);
 
   async refreshPendingCount(): Promise<number> {
-    const count = await db.editRequests.where('status').equals('PENDING').count();
-    this.pendingCount.set(count);
-    return count;
+    if (!this.authSvc.isAdmin()) {
+      this.pendingCount.set(0);
+      return 0;
+    }
+    try {
+      const q = query(
+        collection(db, COLLECTIONS.editRequests),
+        where('status', '==', 'PENDING'),
+        limit(200),
+      );
+      const snap = await getDocs(q);
+      this.pendingCount.set(snap.size);
+      return snap.size;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.editRequests);
+    }
   }
 
   async getAll(): Promise<EditRequest[]> {
-    const all = await db.editRequests.toArray();
-    return all.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    try {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return [];
+      const q = this.authSvc.isAdmin()
+        ? query(collection(db, COLLECTIONS.editRequests), limit(500))
+        : query(
+            collection(db, COLLECTIONS.editRequests),
+            where('requestedByUid', '==', uid),
+            limit(200),
+          );
+      const snap = await getDocs(q);
+      const all = snap.docs.map((d) => mapEditRequest(d.data() as Record<string, unknown>));
+      return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.editRequests);
+    }
   }
 
   async getByUser(username: string): Promise<EditRequest[]> {
     const clean = username.trim().toLowerCase();
-    const list = await db.editRequests.where('requestedBy').equals(clean).toArray();
-    return list.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    const uid = auth.currentUser?.uid;
+    if (!uid) return [];
+    try {
+      const q = this.authSvc.isAdmin()
+        ? query(
+            collection(db, COLLECTIONS.editRequests),
+            where('requestedBy', '==', clean),
+            limit(200),
+          )
+        : query(
+            collection(db, COLLECTIONS.editRequests),
+            where('requestedByUid', '==', uid),
+            limit(200),
+          );
+      const snap = await getDocs(q);
+      const list = snap.docs
+        .map((d) => mapEditRequest(d.data() as Record<string, unknown>))
+        .filter((r) => r.requestedBy === clean || (!this.authSvc.isAdmin() && r.requestedByUid === uid));
+      return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.editRequests);
+    }
   }
 
   async getByLoan(loanId: number): Promise<EditRequest[]> {
-    const list = await db.editRequests.where('loanId').equals(loanId).toArray();
-    return list.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    const uid = auth.currentUser?.uid;
+    if (!uid) return [];
+    try {
+      const q = this.authSvc.isAdmin()
+        ? query(
+            collection(db, COLLECTIONS.editRequests),
+            where('loanId', '==', loanId),
+            limit(100),
+          )
+        : query(
+            collection(db, COLLECTIONS.editRequests),
+            where('requestedByUid', '==', uid),
+            where('loanId', '==', loanId),
+            limit(100),
+          );
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => mapEditRequest(d.data() as Record<string, unknown>));
+      return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.editRequests);
+    }
   }
 
   async getPendingForLoan(loanId: number): Promise<EditRequest | null> {
-    const list = await db.editRequests.where('loanId').equals(loanId).toArray();
+    const list = await this.getByLoan(loanId);
     return list.find((r) => r.status === 'PENDING') ?? null;
   }
 
-  /**
-   * Mengambil status permintaan edit paling relevan untuk sebuah pinjaman & user:
-   * prioritas PENDING > permintaan terbaru (REJECTED / APPROVED).
-   */
   async getLatestForLoanAndUser(
     loanId: number,
     username: string,
   ): Promise<EditRequest | null> {
     const clean = username.trim().toLowerCase();
-    const items = (await this.getByLoan(loanId)).filter((r) => r.requestedBy === clean);
+    const uid = auth.currentUser?.uid;
+    const items = (await this.getByLoan(loanId)).filter(
+      (r) => r.requestedBy === clean || (uid && r.requestedByUid === uid),
+    );
     if (items.length === 0) return null;
     const pending = items.find((r) => r.status === 'PENDING');
     if (pending) return pending;
     return items[0];
   }
 
-  /**
-   * Menyimpan usulan perubahan edit/pindah laci dari user biasa untuk ditinjau Admin.
-   * Data pinjaman asli belum berubah sampai Admin menekan Setujui.
-   */
   async submitEditForApproval(input: SubmitEditForApprovalInput): Promise<EditRequest> {
-    const requestedBy = input.requestedBy.trim().toLowerCase();
-    if (!requestedBy) {
+    const uid = auth.currentUser?.uid;
+    const email = auth.currentUser?.email?.trim().toLowerCase();
+    if (!uid || !email) {
       throw new Error('Pengguna pengaju tidak valid.');
     }
 
-    const changes = computeLoanDiff(input.before, input.after);
+    const changes = computeLoanDiff(input.before, input.after).slice(0, 50);
     if (changes.length === 0) {
       throw new Error('Tidak ada perubahan data yang terdeteksi.');
     }
 
-    const created = await db.transaction('rw', db.editRequests, async () => {
-      const existing = await db.editRequests.where('loanId').equals(input.loanId).toArray();
-      if (existing.some((r) => r.status === 'PENDING')) {
-        throw new Error(
-          'Berkas ini masih memiliki perubahan yang menunggu persetujuan Admin.',
-        );
-      }
+    const existingForLoan = await this.getByLoan(input.loanId);
+    if (existingForLoan.some((r) => r.status === 'PENDING')) {
+      throw new Error(
+        'Berkas ini masih memiliki perubahan yang menunggu persetujuan Admin.',
+      );
+    }
 
-      const reason =
-        input.reason?.trim() ||
-        input.after.reason?.trim() ||
-        `Mengubah ${changes.map((c) => c.label).join(', ')}`;
+    const reason = (
+      input.reason?.trim() ||
+      input.after.reason?.trim() ||
+      `Mengubah ${changes.map((c) => c.label).join(', ')}`
+    ).slice(0, 500);
 
-      const record: EditRequest = {
-        loanId: input.loanId,
-        cif: input.before.cif,
-        numberLoan: input.before.numberLoan,
-        namaCustomer: input.before.namaCustomer,
-        requestedBy,
-        requestedByName: input.requestedByName.trim() || requestedBy,
-        reason,
-        status: 'PENDING',
-        beforeSnapshot: input.before,
-        afterPayload: input.after,
-        changes,
-        createdAt: new Date(),
-      };
-      const id = await db.editRequests.add(record);
-      return { ...record, id };
-    });
+    let created: EditRequest;
+    try {
+      created = await runTransaction(db, async (tx) => {
+        const counters = await readCountersInTx(tx);
+        const id = counters.nextEditRequestId;
+        writeCountersInTx(tx, { ...counters, nextEditRequestId: id + 1 });
 
-    await this.refreshPendingCount();
+        const record = stripUndefined({
+          id,
+          loanId: input.loanId,
+          cif: input.before.cif.slice(0, 80),
+          numberLoan: input.before.numberLoan.slice(0, 80),
+          namaCustomer: input.before.namaCustomer?.slice(0, 160),
+          requestedByUid: uid,
+          requestedBy: email,
+          requestedByName: (input.requestedByName.trim() || email).slice(0, 120),
+          reason,
+          status: 'PENDING' as const,
+          beforeSnapshot: stripUndefined(input.before as unknown as Record<string, unknown>),
+          afterPayload: stripUndefined(input.after as unknown as Record<string, unknown>),
+          changes,
+          createdAt: serverTimestamp(),
+        });
+
+        tx.set(editRequestDocRef(id), record);
+
+        return {
+          id,
+          loanId: input.loanId,
+          cif: input.before.cif,
+          numberLoan: input.before.numberLoan,
+          namaCustomer: input.before.namaCustomer,
+          requestedByUid: uid,
+          requestedBy: email,
+          requestedByName: (input.requestedByName.trim() || email).slice(0, 120),
+          reason,
+          status: 'PENDING',
+          beforeSnapshot: input.before,
+          afterPayload: input.after,
+          changes,
+          createdAt: new Date(),
+        };
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('menunggu persetujuan')) throw err;
+      handleFirestoreError(err, OperationType.CREATE, COLLECTIONS.editRequests);
+    }
+
+    if (this.authSvc.isAdmin()) {
+      await this.refreshPendingCount().catch(() => 0);
+    }
     return created;
   }
 
-  /** Menandai permintaan telah disetujui (dipanggil setelah perubahan berhasil diterapkan ke DB). */
   async markApproved(id: number, adminUsername: string, adminNote?: string): Promise<void> {
-    await db.transaction('rw', db.editRequests, async () => {
-      const req = await db.editRequests.get(id);
-      if (!req) throw new Error('Permintaan tidak ditemukan.');
-      if (req.status !== 'PENDING') {
-        throw new Error('Hanya permintaan berstatus Menunggu yang dapat disetujui.');
-      }
-      await db.editRequests.update(id, {
-        status: 'APPROVED',
-        reviewedBy: adminUsername.trim().toLowerCase(),
-        reviewedAt: new Date(),
-        adminNote: adminNote?.trim() || undefined,
+    try {
+      await runTransaction(db, async (tx) => {
+        const ref = editRequestDocRef(id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error('Permintaan tidak ditemukan.');
+        const req = mapEditRequest(snap.data() as Record<string, unknown>);
+        if (req.status !== 'PENDING') {
+          throw new Error('Hanya permintaan berstatus Menunggu yang dapat disetujui.');
+        }
+        tx.update(
+          ref,
+          stripUndefined({
+            status: 'APPROVED',
+            reviewedBy: adminUsername.trim().toLowerCase().slice(0, 200),
+            reviewedAt: serverTimestamp(),
+            adminNote: adminNote?.trim().slice(0, 500) || undefined,
+          }),
+        );
       });
-    });
-    await this.refreshPendingCount();
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('tidak ditemukan') || err.message.includes('Menunggu'))
+      ) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.editRequests}/${id}`);
+    }
+    await this.refreshPendingCount().catch(() => 0);
   }
 
-  /** Menolak permintaan — catatan perbaikan WAJIB diisi oleh Admin. */
   async rejectRequest(id: number, adminUsername: string, adminNote: string): Promise<void> {
-    const cleanNote = adminNote.trim();
+    const cleanNote = adminNote.trim().slice(0, 500);
     if (!cleanNote) {
       throw new Error('Catatan perbaikan wajib diisi saat menolak perubahan.');
     }
 
-    await db.transaction('rw', db.editRequests, async () => {
-      const req = await db.editRequests.get(id);
-      if (!req) throw new Error('Permintaan tidak ditemukan.');
-      if (req.status !== 'PENDING') {
-        throw new Error('Hanya permintaan berstatus Menunggu yang dapat ditolak.');
-      }
-      await db.editRequests.update(id, {
-        status: 'REJECTED',
-        reviewedBy: adminUsername.trim().toLowerCase(),
-        reviewedAt: new Date(),
-        adminNote: cleanNote,
+    try {
+      await runTransaction(db, async (tx) => {
+        const ref = editRequestDocRef(id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error('Permintaan tidak ditemukan.');
+        const req = mapEditRequest(snap.data() as Record<string, unknown>);
+        if (req.status !== 'PENDING') {
+          throw new Error('Hanya permintaan berstatus Menunggu yang dapat ditolak.');
+        }
+        tx.update(ref, {
+          status: 'REJECTED',
+          reviewedBy: adminUsername.trim().toLowerCase().slice(0, 200),
+          reviewedAt: serverTimestamp(),
+          adminNote: cleanNote,
+        });
       });
-    });
-    await this.refreshPendingCount();
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('tidak ditemukan') || err.message.includes('Menunggu'))
+      ) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.editRequests}/${id}`);
+    }
+    await this.refreshPendingCount().catch(() => 0);
   }
 }

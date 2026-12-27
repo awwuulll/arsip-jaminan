@@ -1,10 +1,13 @@
 import { DatePipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import {
+  LoanDetailDialogComponent,
+  LoanDetailDialogData,
+} from '../../components/loan-detail-dialog/loan-detail-dialog.component';
 import {
   ReasonDialogComponent,
   ReasonDialogResult,
@@ -26,7 +29,7 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
 
 @Component({
   selector: 'app-approval-requests',
-  imports: [DatePipe, RouterLink, MatDialogModule, MatIconModule, MatSnackBarModule],
+  imports: [DatePipe, MatDialogModule, MatIconModule, MatSnackBarModule],
   template: `
     <div class="page-shell approvals-page">
       <div class="page-header">
@@ -72,9 +75,9 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
               <div class="req-head">
                 <div class="req-title-group">
                   <div class="req-top-row">
-                    <a class="loan-link" [routerLink]="['/loans', req.loanId]">
+                    <button type="button" class="loan-link" (click)="openLoanPreview(req)">
                       {{ req.numberLoan }}
-                    </a>
+                    </button>
                     <span class="cif-badge">CIF {{ req.cif }}</span>
                     @if (req.namaCustomer && req.namaCustomer !== req.cif) {
                       <span class="customer-name">{{ req.namaCustomer }}</span>
@@ -155,10 +158,10 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
                 </div>
 
                 <div class="req-actions">
-                  <a class="btn-outline" [routerLink]="['/loans', req.loanId]">
+                  <button type="button" class="btn-outline" (click)="openLoanPreview(req)">
                     <mat-icon>visibility</mat-icon>
                     Lihat Berkas
-                  </a>
+                  </button>
                   @if (req.status === 'PENDING') {
                     <button
                       type="button"
@@ -260,6 +263,10 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
         font-size: 1rem;
         font-weight: 700;
         color: var(--accent);
+        background: transparent;
+        border: none;
+        padding: 0;
+        cursor: pointer;
         text-decoration: none;
       }
       .loan-link:hover {
@@ -463,6 +470,19 @@ export class ApprovalRequestsComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  openLoanPreview(req: EditRequest): void {
+    this.dialog.open<LoanDetailDialogComponent, LoanDetailDialogData>(LoanDetailDialogComponent, {
+      width: '680px',
+      maxWidth: '95vw',
+      panelClass: 'loan-modal-panel',
+      data: {
+        loanId: req.loanId,
+        numberLoan: req.numberLoan,
+        cif: req.cif,
+      },
+    });
   }
 
   async approve(req: EditRequest): Promise<void> {

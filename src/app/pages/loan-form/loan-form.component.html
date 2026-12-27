@@ -122,10 +122,13 @@
               matInput
               placeholder="Nama Lengkap Customer"
               formControlName="namaCustomer"
+              (input)="onAlphabeticInput('namaCustomer', $event)"
               aria-label="Nama Customer"
             />
             @if (form.controls.namaCustomer.hasError('required')) {
               <mat-error>Nama customer wajib diisi</mat-error>
+            } @else if (form.controls.namaCustomer.hasError('alphabeticOnly')) {
+              <mat-error>Nama customer hanya boleh berisi huruf</mat-error>
             }
           </mat-form-field>
         </div>
@@ -378,9 +381,17 @@
               <div class="v2-field">
                 <label class="v2-label">Nama <span class="star">*</span></label>
                 <mat-form-field class="v2-mat-field" appearance="outline">
-                  <input matInput placeholder="Nama" formControlName="nama" aria-label="Nama" />
+                  <input
+                    matInput
+                    placeholder="Nama"
+                    formControlName="nama"
+                    (input)="onJaminanNameInput($index, $event)"
+                    aria-label="Nama"
+                  />
                   @if (ctrl.get('nama')?.hasError('required')) {
                     <mat-error>Nama jaminan wajib diisi</mat-error>
+                  } @else if (ctrl.get('nama')?.hasError('alphabeticOnly')) {
+                    <mat-error>Nama jaminan hanya boleh berisi huruf</mat-error>
                   }
                 </mat-form-field>
               </div>

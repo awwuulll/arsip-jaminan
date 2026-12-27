@@ -90,11 +90,21 @@ const ACTION_LABELS: Record<AuditAction, string> = {
           (change)="onFilterChange($event.value)"
         >
           <mat-chip-option value="SEMUA">Semua ({{ logs().length }})</mat-chip-option>
-          <mat-chip-option value="INPUT">Input</mat-chip-option>
-          <mat-chip-option value="EDIT">Edit</mat-chip-option>
-          <mat-chip-option value="PINDAH_LACI">Pindah Laci</mat-chip-option>
-          <mat-chip-option value="LUNAS">Lunas</mat-chip-option>
-          <mat-chip-option value="HAPUS">Hapus</mat-chip-option>
+          <mat-chip-option value="INPUT">
+            <span class="chip-dot dot-input"></span>Input
+          </mat-chip-option>
+          <mat-chip-option value="EDIT">
+            <span class="chip-dot dot-edit"></span>Edit
+          </mat-chip-option>
+          <mat-chip-option value="PINDAH_LACI">
+            <span class="chip-dot dot-pindah"></span>Pindah Laci
+          </mat-chip-option>
+          <mat-chip-option value="LUNAS">
+            <span class="chip-dot dot-lunas"></span>Lunas
+          </mat-chip-option>
+          <mat-chip-option value="HAPUS">
+            <span class="chip-dot dot-hapus"></span>Hapus
+          </mat-chip-option>
         </mat-chip-listbox>
       </section>
 
@@ -121,10 +131,12 @@ const ACTION_LABELS: Record<AuditAction, string> = {
               <div class="log-head">
                 <div class="log-badges">
                   <span
-                    class="status-badge"
-                    [class.neutral]="log.action === 'LUNAS'"
-                    [class.tertiary]="log.action === 'PINDAH_LACI'"
-                    [class.warn-badge]="log.action === 'HAPUS'"
+                    class="status-badge action-badge"
+                    [class.badge-input]="log.action === 'INPUT'"
+                    [class.badge-edit]="log.action === 'EDIT'"
+                    [class.badge-pindah]="log.action === 'PINDAH_LACI'"
+                    [class.badge-lunas]="log.action === 'LUNAS'"
+                    [class.badge-hapus]="log.action === 'HAPUS'"
                   >
                     {{ actionLabel(log.action) }}
                   </span>
@@ -217,9 +229,57 @@ const ACTION_LABELS: Record<AuditAction, string> = {
         color: var(--mat-sys-on-surface-variant);
         font-style: italic;
       }
-      .warn-badge {
-        background: var(--mat-sys-error-container);
-        color: var(--mat-sys-on-error-container);
+      .chip-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: middle;
+      }
+      .dot-input {
+        background: #059669;
+      }
+      .dot-edit {
+        background: #2563eb;
+      }
+      .dot-pindah {
+        background: #7c3aed;
+      }
+      .dot-lunas {
+        background: #d97706;
+      }
+      .dot-hapus {
+        background: #dc2626;
+      }
+      .action-badge {
+        border: 1px solid transparent;
+        font-weight: 700;
+      }
+      .badge-input {
+        background: #ecfdf5;
+        color: #047857;
+        border-color: #a7f3d0;
+      }
+      .badge-edit {
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-color: #bfdbfe;
+      }
+      .badge-pindah {
+        background: #f5f3ff;
+        color: #6d28d9;
+        border-color: #ddd6fe;
+      }
+      .badge-lunas {
+        background: #fffbeb;
+        color: #b45309;
+        border-color: #fde68a;
+      }
+      .badge-hapus {
+        background: #fef2f2;
+        color: #b91c1c;
+        border-color: #fecaca;
       }
       .more-row {
         padding: 14px 0 6px;

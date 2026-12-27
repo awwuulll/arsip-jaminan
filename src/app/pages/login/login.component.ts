@@ -1,16 +1,13 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
 import { AuthService } from '../../services/auth.service';
 import { EditRequestService } from '../../services/edit-request.service';
 import { errorMessage } from '../../utils/error-message';
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, MatFormFieldModule, MatInputModule, MatIconModule],
+  imports: [MatIconModule],
   template: `
     <div class="login-page">
       <div class="login-card">
@@ -26,7 +23,7 @@ import { errorMessage } from '../../utils/error-message';
 
         <div class="login-intro">
           <h2>Masuk ke Akun</h2>
-          <p>Gunakan ID pengguna dan password yang diberikan oleh Admin.</p>
+          <p>Gunakan akun Google resmi Anda untuk mengakses database cloud Arsip Jaminan.</p>
         </div>
 
         @if (error()) {
@@ -36,66 +33,40 @@ import { errorMessage } from '../../utils/error-message';
           </div>
         }
 
-        <form (ngSubmit)="submit()" class="login-form">
-          <div class="v2-field">
-            <label class="v2-label" for="login-username">
-              ID Pengguna <span class="star">*</span>
-            </label>
-            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
-              <input
-                id="login-username"
-                name="username"
-                matInput
-                [(ngModel)]="username"
-                placeholder="Contoh: admin atau staff01"
-                autocomplete="username"
-                required
-              />
-            </mat-form-field>
-          </div>
-
-          <div class="v2-field">
-            <label class="v2-label" for="login-password">
-              Password <span class="star">*</span>
-            </label>
-            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
-              <input
-                id="login-password"
-                name="password"
-                matInput
-                [type]="showPassword() ? 'text' : 'password'"
-                [(ngModel)]="password"
-                placeholder="Masukkan password"
-                autocomplete="current-password"
-                required
-              />
-              <button
-                type="button"
-                matSuffix
-                class="toggle-eye"
-                (click)="showPassword.set(!showPassword())"
-                [attr.aria-label]="showPassword() ? 'Sembunyikan password' : 'Tampilkan password'"
-              >
-                <mat-icon>{{ showPassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
+        @if (auth.pendingApprovalUser(); as pending) {
+          <div class="pending-box" role="status">
+            <mat-icon>hourglass_top</mat-icon>
+            <div>
+              <strong>Menunggu Aktivasi Admin</strong>
+              <p>
+                Akun <code>{{ pending.email }}</code> ({{ pending.displayName }}) sudah terdaftar.
+                Silakan hubungi Super User (Admin) untuk mengaktifkan akses Anda di menu
+                <em>Kelola User</em>.
+              </p>
+              <button type="button" class="btn-link" (click)="logoutPending()">
+                Keluar / ganti akun Google
               </button>
-            </mat-form-field>
-          </div>
-
-          <button type="submit" class="btn-login" [disabled]="submitting() || !username.trim() || !password">
-            <mat-icon>login</mat-icon>
-            <span>{{ submitting() ? 'Memverifikasi…' : 'Masuk' }}</span>
-          </button>
-        </form>
-
-        @if (showDefaultHint()) {
-          <div class="default-hint">
-            <mat-icon>info_outline</mat-icon>
-            <span>
-              Akun awal Admin: <code>admin</code> / <code>admin123</code> (disarankan segera
-              mengganti password di menu Kelola User).
-            </span>
+            </div>
           </div>
         }
+
+        <button
+          type="button"
+          class="btn-login"
+          [disabled]="submitting()"
+          (click)="loginWithGoogle()"
+        >
+          <mat-icon>login</mat-icon>
+          <span>{{ submitting() ? 'Menghubungkan…' : 'Masuk dengan Google' }}</span>
+        </button>
+
+        <div class="default-hint">
+          <mat-icon>cloud_done</mat-icon>
+          <span>
+            Seluruh data pinjaman, jaminan, slot penyimpanan, dan riwayat aktivitas tersimpan
+            secara terpusat di <strong>Cloud Firestore</strong>.
+          </span>
+        </div>
       </div>
     </div>
   `,
@@ -165,6 +136,7 @@ import { errorMessage } from '../../utils/error-message';
         margin: 4px 0 0;
         font-size: 0.84rem;
         color: var(--ink-muted);
+        line-height: 1.45;
       }
       .alert-error {
         display: flex;
@@ -184,34 +156,58 @@ import { errorMessage } from '../../utils/error-message';
         height: 18px;
         flex-shrink: 0;
       }
-      .login-form {
+      .pending-box {
         display: flex;
-        flex-direction: column;
-        gap: 16px;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 12px 14px;
+        border-radius: 8px;
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        color: #92400e;
+        font-size: 0.8rem;
+        line-height: 1.45;
       }
-      .toggle-eye {
+      .pending-box mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+        margin-top: 2px;
+      }
+      .pending-box strong {
+        display: block;
+        margin-bottom: 4px;
+        font-weight: 700;
+      }
+      .pending-box p {
+        margin: 0;
+      }
+      .pending-box code {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.74rem;
+        background: #fef3c7;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .btn-link {
+        margin-top: 8px;
         border: none;
         background: transparent;
-        color: var(--ink-muted);
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 4px;
+        color: #b45309;
+        font-weight: 600;
+        font-size: 0.78rem;
+        padding: 0;
+        text-decoration: underline;
         cursor: pointer;
       }
-      .toggle-eye mat-icon {
-        font-size: 18px;
-        width: 18px;
-        height: 18px;
-      }
       .btn-login {
-        height: 42px;
-        margin-top: 4px;
+        height: 44px;
         border: none;
         border-radius: 6px;
         background: var(--accent);
         color: #ffffff;
-        font-size: 0.88rem;
+        font-size: 0.9rem;
         font-weight: 600;
         display: inline-flex;
         align-items: center;
@@ -252,52 +248,53 @@ import { errorMessage } from '../../utils/error-message';
         flex-shrink: 0;
         color: var(--accent);
       }
-      .default-hint code {
-        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 0.72rem;
-        background: #e2e8f0;
-        color: var(--ink);
-        padding: 1px 5px;
-        border-radius: 4px;
-      }
     `,
   ],
 })
 export class LoginComponent implements OnInit {
-  private auth = inject(AuthService);
+  readonly auth = inject(AuthService);
   private editReqSvc = inject(EditRequestService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
 
-  username = '';
-  password = '';
-  showPassword = signal(false);
   submitting = signal(false);
   error = signal<string | null>(null);
-  showDefaultHint = signal(false);
 
   async ngOnInit(): Promise<void> {
     await this.auth.init();
-    this.showDefaultHint.set(await this.auth.hasOnlyDefaultAdmin());
+    if (this.auth.isLoggedIn()) {
+      await this.redirectAfterLogin();
+    }
   }
 
-  async submit(): Promise<void> {
+  async loginWithGoogle(): Promise<void> {
     if (this.submitting()) return;
     this.error.set(null);
     this.submitting.set(true);
     try {
-      await this.auth.login(this.username, this.password);
-      await this.editReqSvc.refreshPendingCount().catch(() => 0);
-      const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
-      if (returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('/login')) {
-        await this.router.navigateByUrl(returnUrl);
-      } else {
-        await this.router.navigate(['/dashboard']);
+      await this.auth.loginWithGoogle();
+      if (this.auth.isAdmin()) {
+        await this.editReqSvc.refreshPendingCount().catch(() => 0);
       }
+      await this.redirectAfterLogin();
     } catch (err: unknown) {
-      this.error.set(errorMessage(err, 'Gagal masuk. Periksa kembali ID dan password Anda.'));
+      this.error.set(errorMessage(err, 'Gagal masuk dengan Google. Silakan coba lagi.'));
     } finally {
       this.submitting.set(false);
+    }
+  }
+
+  async logoutPending(): Promise<void> {
+    await this.auth.logout();
+    this.error.set(null);
+  }
+
+  private async redirectAfterLogin(): Promise<void> {
+    const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+    if (returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('/login')) {
+      await this.router.navigateByUrl(returnUrl);
+    } else {
+      await this.router.navigate(['/dashboard']);
     }
   }
 }

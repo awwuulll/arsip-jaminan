@@ -59,20 +59,21 @@ export interface AuditLog {
   cif: string;
   summary: string;
   reason?: string;
+  actorUid?: string;
+  actorEmail?: string;
   createdAt: Date;
 }
 
 export type UserRole = 'ADMIN' | 'USER';
 
 export interface AppUser {
-  id?: number;
-  username: string;
+  uid: string;
+  email: string;
   displayName: string;
   role: UserRole;
-  passwordHash: string;
-  passwordSalt: string;
   active: boolean;
   createdAt: Date;
+  updatedAt?: Date;
 }
 
 export type EditRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED';
@@ -110,6 +111,7 @@ export interface EditRequest {
   cif: string;
   numberLoan: string;
   namaCustomer?: string;
+  requestedByUid?: string;
   requestedBy: string;
   requestedByName: string;
   reason: string;

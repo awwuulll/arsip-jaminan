@@ -1,297 +1,346 @@
-import { Injectable, computed, signal } from '@angular/core';
-import { db } from '../db/app.db';
+import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  runTransaction,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  auth,
+  db,
+  googleProvider,
+  stripUndefined,
+  toJsDate,
+} from '../firebase/firebase';
+import { OperationType, handleFirestoreError } from '../firebase/firestore-errors';
 import { AppUser, UserRole } from '../models';
 
 export interface SessionUser {
-  userId: number;
-  username: string;
+  uid: string;
+  email: string;
+  username: string; // alias email lowercase agar kompatibel dengan komponen eksisting
   displayName: string;
   role: UserRole;
-}
-
-export interface CreateUserInput {
-  username: string;
-  displayName: string;
-  password: string;
+  active: boolean;
 }
 
 export interface UpdateUserInput {
   displayName?: string;
   active?: boolean;
-  newPassword?: string;
+  role?: UserRole;
 }
 
-const SESSION_KEY = 'arsip_jaminan_session_v1';
-const DEFAULT_ADMIN_USERNAME = 'admin';
-const DEFAULT_ADMIN_DISPLAY = 'Super User (Admin)';
-const DEFAULT_ADMIN_PASSWORD = String.fromCharCode(97, 100, 109, 105, 110, 49, 50, 51);
+const USERS_COLLECTION = 'users';
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function generateSalt(): string {
-  const bytes = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(bytes);
-  return toHex(bytes);
-}
-
-async function hashPassword(password: string, salt: string): Promise<string> {
-  const data = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
-  return toHex(new Uint8Array(digest));
-}
-
-function readStoredSession(): SessionUser | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SessionUser>;
-    if (
-      typeof parsed.userId === 'number' &&
-      typeof parsed.username === 'string' &&
-      typeof parsed.displayName === 'string' &&
-      (parsed.role === 'ADMIN' || parsed.role === 'USER')
-    ) {
-      return parsed as SessionUser;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredSession(session: SessionUser | null): void {
-  try {
-    if (!session) {
-      globalThis.localStorage?.removeItem(SESSION_KEY);
-    } else {
-      globalThis.localStorage?.setItem(SESSION_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // Abaikan jika penyimpanan lokal tidak tersedia
-  }
+function mapUserDoc(uid: string, data: Record<string, unknown>): AppUser {
+  return {
+    uid: String(data['uid'] ?? uid),
+    email: String(data['email'] ?? '').toLowerCase(),
+    displayName: String(data['displayName'] ?? data['email'] ?? 'Pengguna'),
+    role: data['role'] === 'ADMIN' ? 'ADMIN' : 'USER',
+    active: Boolean(data['active']),
+    createdAt: toJsDate(data['createdAt']),
+    updatedAt: data['updatedAt'] ? toJsDate(data['updatedAt']) : undefined,
+  };
 }
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
-  readonly currentUser = signal<SessionUser | null>(readStoredSession());
-  readonly isLoggedIn = computed(() => this.currentUser() !== null);
-  readonly isAdmin = computed(() => this.currentUser()?.role === 'ADMIN');
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  readonly currentUser = signal<SessionUser | null>(null);
+  readonly authReady = signal(false);
+  readonly pendingApprovalUser = signal<{ email: string; displayName: string } | null>(null);
+
+  readonly isLoggedIn = computed(() => {
+    const user = this.currentUser();
+    return user !== null && user.active;
+  });
+  readonly isAdmin = computed(() => {
+    const user = this.currentUser();
+    return user !== null && user.active && user.role === 'ADMIN';
+  });
 
   private initPromise: Promise<void> | null = null;
+  private unsubscribeAuth: (() => void) | null = null;
+  private syncInFlight: { uid: string; promise: Promise<SessionUser | null> } | null = null;
 
-  /** Pastikan akun admin awal tersedia dan validasi sesi yang tersimpan. */
+  /** Inisialisasi listener Firebase Auth dan sinkronkan profil dari Firestore. */
   init(): Promise<void> {
+    if (!this.isBrowser) {
+      this.authReady.set(true);
+      return Promise.resolve();
+    }
     if (!this.initPromise) {
-      this.initPromise = this.performInit().catch((err) => {
-        this.initPromise = null;
-        throw err;
+      this.initPromise = new Promise<void>((resolve) => {
+        let resolved = false;
+        this.unsubscribeAuth = onAuthStateChanged(auth, async (fbUser) => {
+          try {
+            await this.syncFirebaseUser(fbUser);
+          } catch (err) {
+            console.error('Gagal menyinkronkan profil pengguna:', err);
+            this.currentUser.set(null);
+          } finally {
+            this.authReady.set(true);
+            if (!resolved) {
+              resolved = true;
+              resolve();
+            }
+          }
+        });
       });
     }
     return this.initPromise;
   }
 
-  private async performInit(): Promise<void> {
-    await this.ensureDefaultAdmin();
-
-    const stored = readStoredSession();
-    if (!stored) {
+  private syncFirebaseUser(fbUser: User | null): Promise<SessionUser | null> {
+    if (!fbUser || !fbUser.email || !fbUser.emailVerified) {
       this.currentUser.set(null);
-      return;
+      this.pendingApprovalUser.set(null);
+      return Promise.resolve(null);
     }
 
-    const dbUser = await db.users.get(stored.userId);
-    if (!dbUser || !dbUser.active || dbUser.username !== stored.username) {
-      this.setSession(null);
-      return;
+    if (this.syncInFlight && this.syncInFlight.uid === fbUser.uid) {
+      return this.syncInFlight.promise;
     }
 
-    this.setSession({
-      userId: dbUser.id!,
-      username: dbUser.username,
-      displayName: dbUser.displayName,
-      role: dbUser.role,
+    const promise = this.performSyncFirebaseUser(fbUser).finally(() => {
+      if (this.syncInFlight && this.syncInFlight.promise === promise) {
+        this.syncInFlight = null;
+      }
     });
+    this.syncInFlight = { uid: fbUser.uid, promise };
+    return promise;
   }
 
-  private setSession(session: SessionUser | null): void {
-    this.currentUser.set(session);
-    writeStoredSession(session);
-  }
+  private async performSyncFirebaseUser(fbUser: User): Promise<SessionUser | null> {
+    const email = fbUser.email!.trim().toLowerCase();
+    const isBootstrapAdmin = email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const ref = doc(db, USERS_COLLECTION, fbUser.uid);
 
-  private async ensureDefaultAdmin(): Promise<void> {
-    const adminCount = await db.users.where('role').equals('ADMIN').count();
-    if (adminCount > 0) return;
+    let profile: AppUser;
+    try {
+      profile = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          const displayName = (
+            fbUser.displayName?.trim() ||
+            email.split('@')[0] ||
+            'Pengguna'
+          ).slice(0, 120);
+          const role: UserRole = isBootstrapAdmin ? 'ADMIN' : 'USER';
+          const active = isBootstrapAdmin;
+          tx.set(ref, {
+            uid: fbUser.uid,
+            email,
+            displayName,
+            role,
+            active,
+            createdAt: serverTimestamp(),
+          });
+          return {
+            uid: fbUser.uid,
+            email,
+            displayName,
+            role,
+            active,
+            createdAt: new Date(),
+          };
+        }
 
-    const existingUsername = await db.users.where('username').equals(DEFAULT_ADMIN_USERNAME).first();
-    if (existingUsername) return;
-
-    const salt = generateSalt();
-    const passwordHash = await hashPassword(DEFAULT_ADMIN_PASSWORD, salt);
-    await db.users.add({
-      username: DEFAULT_ADMIN_USERNAME,
-      displayName: DEFAULT_ADMIN_DISPLAY,
-      role: 'ADMIN',
-      passwordHash,
-      passwordSalt: salt,
-      active: true,
-      createdAt: new Date(),
-    });
-  }
-
-  async hasOnlyDefaultAdmin(): Promise<boolean> {
-    await this.init();
-    const users = await db.users.toArray();
-    if (users.length !== 1) return false;
-    const only = users[0];
-    if (only.role !== 'ADMIN' || only.username !== DEFAULT_ADMIN_USERNAME) return false;
-    const defaultHash = await hashPassword(DEFAULT_ADMIN_PASSWORD, only.passwordSalt);
-    return defaultHash === only.passwordHash;
-  }
-
-  async login(username: string, password: string): Promise<SessionUser> {
-    await this.init();
-    const cleanUsername = username.trim().toLowerCase();
-    if (!cleanUsername || !password) {
-      throw new Error('ID pengguna dan password wajib diisi.');
+        const existing = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
+        if (isBootstrapAdmin && (existing.role !== 'ADMIN' || !existing.active)) {
+          tx.update(ref, {
+            role: 'ADMIN',
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+          return { ...existing, role: 'ADMIN' as const, active: true };
+        }
+        return existing;
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `${USERS_COLLECTION}/${fbUser.uid}`);
     }
 
-    const user = await db.users.where('username').equals(cleanUsername).first();
-    if (!user) {
-      throw new Error('ID pengguna atau password salah.');
-    }
-    if (!user.active) {
-      throw new Error('Akun ini sedang dinonaktifkan. Hubungi Admin.');
-    }
-
-    const computedHash = await hashPassword(password, user.passwordSalt);
-    if (computedHash !== user.passwordHash) {
-      throw new Error('ID pengguna atau password salah.');
+    if (!profile.active) {
+      this.currentUser.set(null);
+      this.pendingApprovalUser.set({ email: profile.email, displayName: profile.displayName });
+      return null;
     }
 
     const session: SessionUser = {
-      userId: user.id!,
-      username: user.username,
-      displayName: user.displayName,
-      role: user.role,
+      uid: profile.uid,
+      email: profile.email,
+      username: profile.email,
+      displayName: profile.displayName,
+      role: profile.role,
+      active: profile.active,
     };
-    this.setSession(session);
+    this.pendingApprovalUser.set(null);
+    this.currentUser.set(session);
     return session;
   }
 
-  logout(): void {
-    this.setSession(null);
+  /** Login menggunakan Google Sign-In popup. */
+  async loginWithGoogle(): Promise<SessionUser> {
+    if (!this.isBrowser) {
+      throw new Error('Login hanya tersedia di browser.');
+    }
+    const credential = await signInWithPopup(auth, googleProvider);
+    const session = await this.syncFirebaseUser(credential.user);
+    if (!session) {
+      const pending = this.pendingApprovalUser();
+      if (pending) {
+        throw new Error(
+          `Akun Google (${pending.email}) sudah terdaftar tetapi belum diaktifkan oleh Admin.`,
+        );
+      }
+      throw new Error('Email Google Anda belum terverifikasi atau gagal dimuat.');
+    }
+    return session;
+  }
+
+  async logout(): Promise<void> {
+    this.currentUser.set(null);
+    this.pendingApprovalUser.set(null);
+    if (this.isBrowser && auth.currentUser) {
+      await signOut(auth);
+    }
   }
 
   async listUsers(): Promise<AppUser[]> {
     await this.init();
-    const users = await db.users.toArray();
-    return users.sort((a, b) => {
-      if (a.role !== b.role) return a.role === 'ADMIN' ? -1 : 1;
-      return a.username.localeCompare(b.username, 'id-ID');
-    });
+    if (!this.isAdmin()) return [];
+    try {
+      const q = query(collection(db, USERS_COLLECTION), limit(200));
+      const snap = await getDocs(q);
+      const users = snap.docs.map((d) => mapUserDoc(d.id, d.data() as Record<string, unknown>));
+      return users.sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'ADMIN' ? -1 : 1;
+        if (a.active !== b.active) return a.active ? 1 : -1; // Pending di atas untuk memudahkan aktivasi
+        return a.email.localeCompare(b.email, 'id-ID');
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, USERS_COLLECTION);
+    }
   }
 
   async countRegularUsers(): Promise<number> {
     await this.init();
-    return db.users.where('role').equals('USER').count();
-  }
-
-  async createUser(input: CreateUserInput): Promise<AppUser> {
-    await this.init();
-    const username = input.username.trim().toLowerCase();
-    const displayName = input.displayName.trim();
-    const password = input.password;
-
-    if (!username) {
-      throw new Error('ID pengguna wajib diisi.');
-    }
-    if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
-      throw new Error(
-        'ID pengguna 3–32 karakter (hanya huruf, angka, titik, garis bawah, atau strip).',
+    if (!this.isAdmin()) return 0;
+    try {
+      const q = query(
+        collection(db, USERS_COLLECTION),
+        where('role', '==', 'USER'),
+        limit(200),
       );
+      const snap = await getDocs(q);
+      return snap.size;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, USERS_COLLECTION);
     }
-    if (!displayName) {
-      throw new Error('Nama lengkap wajib diisi.');
-    }
-    if (!password || password.length < 4) {
-      throw new Error('Password minimal 4 karakter.');
-    }
-
-    const existing = await db.users.where('username').equals(username).first();
-    if (existing) {
-      throw new Error(`ID pengguna "${username}" sudah digunakan.`);
-    }
-
-    const passwordSalt = generateSalt();
-    const passwordHash = await hashPassword(password, passwordSalt);
-    const record: AppUser = {
-      username,
-      displayName,
-      role: 'USER',
-      passwordHash,
-      passwordSalt,
-      active: true,
-      createdAt: new Date(),
-    };
-    const id = await db.users.add(record);
-    return { ...record, id };
   }
 
-  async updateUser(userId: number, patch: UpdateUserInput): Promise<void> {
+  async updateUser(uid: string, patch: UpdateUserInput): Promise<void> {
     await this.init();
-    const target = await db.users.get(userId);
-    if (!target) {
+    const ref = doc(db, USERS_COLLECTION, uid);
+    let snap;
+    try {
+      snap = await getDoc(ref);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `${USERS_COLLECTION}/${uid}`);
+    }
+    if (!snap.exists()) {
       throw new Error('Akun pengguna tidak ditemukan.');
     }
+    const target = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
 
-    const updates: Partial<AppUser> = {};
+    const updates: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+
     if (patch.displayName !== undefined) {
-      const cleanName = patch.displayName.trim();
+      const cleanName = patch.displayName.trim().slice(0, 120);
       if (!cleanName) throw new Error('Nama lengkap wajib diisi.');
-      updates.displayName = cleanName;
+      updates['displayName'] = cleanName;
     }
 
     if (patch.active !== undefined) {
       if (target.role === 'ADMIN' && !patch.active) {
         throw new Error('Akun Super User (Admin) tidak dapat dinonaktifkan.');
       }
-      updates.active = patch.active;
+      updates['active'] = patch.active;
     }
 
-    if (patch.newPassword !== undefined && patch.newPassword !== '') {
-      if (patch.newPassword.length < 4) {
-        throw new Error('Password baru minimal 4 karakter.');
+    if (patch.role !== undefined) {
+      if (target.email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() && patch.role !== 'ADMIN') {
+        throw new Error('Peran Admin utama tidak dapat diturunkan.');
       }
-      const passwordSalt = generateSalt();
-      updates.passwordSalt = passwordSalt;
-      updates.passwordHash = await hashPassword(patch.newPassword, passwordSalt);
+      updates['role'] = patch.role;
     }
 
-    await db.users.update(userId, updates);
+    try {
+      await updateDoc(ref, stripUndefined(updates));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `${USERS_COLLECTION}/${uid}`);
+    }
 
     const session = this.currentUser();
-    if (session && session.userId === userId && updates.displayName) {
-      this.setSession({ ...session, displayName: updates.displayName });
+    if (session && session.uid === uid) {
+      this.currentUser.set({
+        ...session,
+        displayName: (updates['displayName'] as string) ?? session.displayName,
+        role: (updates['role'] as UserRole) ?? session.role,
+        active: (updates['active'] as boolean) ?? session.active,
+      });
     }
   }
 
-  async deleteUser(userId: number): Promise<void> {
+  async deleteUser(uid: string): Promise<void> {
     await this.init();
-    const target = await db.users.get(userId);
-    if (!target) {
+    const ref = doc(db, USERS_COLLECTION, uid);
+    let snap;
+    try {
+      snap = await getDoc(ref);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `${USERS_COLLECTION}/${uid}`);
+    }
+    if (!snap.exists()) {
       throw new Error('Akun pengguna tidak ditemukan.');
     }
+    const target = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
     if (target.role === 'ADMIN') {
       throw new Error('Akun Super User (Admin) tidak dapat dihapus.');
     }
     const session = this.currentUser();
-    if (session && session.userId === userId) {
+    if (session && session.uid === uid) {
       throw new Error('Tidak dapat menghapus akun yang sedang login.');
     }
-    await db.users.delete(userId);
+    try {
+      await deleteDoc(ref);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `${USERS_COLLECTION}/${uid}`);
+    }
+  }
+
+  destroy(): void {
+    this.unsubscribeAuth?.();
+    this.unsubscribeAuth = null;
   }
 }

@@ -1,5 +1,8 @@
 import { Injectable } from '@angular/core';
-import { db } from '../db/app.db';
+import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { db } from '../firebase/firebase';
+import { OperationType, handleFirestoreError } from '../firebase/firestore-errors';
+import { COLLECTIONS, mapCif, mapJaminan, mapLoan, mapSlot } from '../firebase/firestore-mappers';
 import { JenisJaminan, Loan } from '../models';
 import { LaciSummary, buildLaciSummaries } from './slot.service';
 
@@ -32,22 +35,26 @@ export interface DashboardStats {
 @Injectable({ providedIn: 'root' })
 export class DashboardService {
   async getStats(): Promise<DashboardStats> {
-    return db.transaction('r', db.cif, db.loans, db.slots, db.jaminan, async () => {
-      const [cifCount, activeLoans, lunasCount, allSlots, allLoans, allCifs, allJaminan] =
-        await Promise.all([
-          db.cif.count(),
-          db.loans.where('status').equals('AKTIF').toArray(),
-          db.loans.where('status').equals('LUNAS').count(),
-          db.slots.toArray(),
-          db.loans.toArray(),
-          db.cif.toArray(),
-          db.jaminan.toArray(),
-        ]);
+    try {
+      const [cifSnap, loansSnap, slotsSnap, jaminanSnap] = await Promise.all([
+        getDocs(query(collection(db, COLLECTIONS.cif), limit(2000))),
+        getDocs(query(collection(db, COLLECTIONS.loans), limit(2000))),
+        getDocs(query(collection(db, COLLECTIONS.slots), limit(5000))),
+        getDocs(query(collection(db, COLLECTIONS.jaminan), limit(5000))),
+      ]);
 
+      const allCifs = cifSnap.docs.map((d) => mapCif(d.data() as Record<string, unknown>));
+      const allLoans = loansSnap.docs.map((d) => mapLoan(d.data() as Record<string, unknown>));
+      const allSlots = slotsSnap.docs.map((d) => mapSlot(d.data() as Record<string, unknown>));
+      const allJaminan = jaminanSnap.docs.map((d) => mapJaminan(d.data() as Record<string, unknown>));
+
+      const activeLoans = allLoans.filter((l) => l.status === 'AKTIF');
+      const lunasCount = allLoans.filter((l) => l.status === 'LUNAS').length;
       const terpakai = allSlots.filter((s) => s.status === 'TERISI').length;
       const kosong = allSlots.filter((s) => s.status === 'KOSONG').length;
       const cifNames = new Map(allCifs.map((c) => [c.cif, c.nama]));
       const totalPlafonAktif = activeLoans.reduce((sum, loan) => sum + loan.plafon, 0);
+
       const recentLoans = [...allLoans]
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
         .slice(0, 5)
@@ -82,7 +89,7 @@ export class DashboardService {
         );
 
       return {
-        cif: cifCount,
+        cif: allCifs.length,
         aktif: activeLoans.length,
         lunas: lunasCount,
         terpakai,
@@ -92,6 +99,8 @@ export class DashboardService {
         jaminanByJenis,
         nearlyFullLaci,
       };
-    });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'dashboard');
+    }
   }
 }

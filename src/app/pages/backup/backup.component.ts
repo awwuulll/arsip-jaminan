@@ -32,11 +32,12 @@ import { errorMessage } from '../../utils/error-message';
 
       <div class="m3-callout">
         <div class="m3-callout-body">
-          <mat-icon>info</mat-icon>
+          <mat-icon>cloud_done</mat-icon>
           <span>
-            <strong>Penting:</strong> seluruh data arsip hanya tersimpan di browser ini (IndexedDB).
-            Menghapus data situs, memakai mode privat, atau berganti browser akan menghilangkan
-            arsip. Unduh backup secara berkala.
+            <strong>Penyimpanan Cloud Firestore:</strong> seluruh data arsip tersimpan terpusat di
+            Cloud Firestore. Anda tetap disarankan mengunduh backup JSON/XLSX secara berkala. File
+            backup JSON versi lama dari IndexedDB juga dapat dipulihkan langsung di halaman ini oleh
+            Admin.
           </span>
         </div>
       </div>

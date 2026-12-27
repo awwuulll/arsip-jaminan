@@ -1,0 +1,531 @@
+{
+  "entities": {
+    "User": {
+      "title": "AppUser",
+      "description": "Profil pengguna terautentikasi Google dan perannya (ADMIN atau USER).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID pengguna."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Alamat email Google terverifikasi (PII)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama lengkap yang ditampilkan di aplikasi."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "USER"],
+          "description": "Peran otorisasi pengguna."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status aktivasi akun oleh Admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan akun (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu perubahan terakhir akun (server timestamp)."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt"]
+    },
+    "Counters": {
+      "title": "Counters",
+      "description": "Penghitung ID numerik atomik untuk kompatibilitas backup dan rute /loans/:id.",
+      "type": "object",
+      "properties": {
+        "nextLoanId": {
+          "type": "integer",
+          "description": "ID numerik berikutnya untuk pinjaman."
+        },
+        "nextJaminanId": {
+          "type": "integer",
+          "description": "ID numerik berikutnya untuk dokumen jaminan."
+        },
+        "nextAuditLogId": {
+          "type": "integer",
+          "description": "ID numerik berikutnya untuk riwayat aktivitas."
+        },
+        "nextEditRequestId": {
+          "type": "integer",
+          "description": "ID numerik berikutnya untuk permintaan edit."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan counter."
+        }
+      },
+      "required": [
+        "nextLoanId",
+        "nextJaminanId",
+        "nextAuditLogId",
+        "nextEditRequestId",
+        "updatedAt"
+      ]
+    },
+    "Cif": {
+      "title": "Cif",
+      "description": "Data induk nasabah (Customer Information File).",
+      "type": "object",
+      "properties": {
+        "cif": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor CIF nasabah."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama nasabah."
+        },
+        "alamat": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Alamat nasabah (opsional)."
+        },
+        "telepon": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Nomor telepon nasabah (opsional)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan data CIF."
+        }
+      },
+      "required": ["cif", "nama", "createdAt"]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Data arsip pinjaman kredit dan status penyimpanannya.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "ID numerik unik pinjaman."
+        },
+        "cif": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Relasi ke CIF nasabah."
+        },
+        "numberLoan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor rekening pinjaman unik."
+        },
+        "namaKreditur": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama debitur/kreditur."
+        },
+        "tanggalPerjanjianKredit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tanggal perjanjian kredit (ISO string)."
+        },
+        "nomorPerjanjianKredit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nomor perjanjian kredit."
+        },
+        "plafon": {
+          "type": "number",
+          "description": "Nilai plafon kredit (> 0)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AKTIF", "LUNAS"],
+          "description": "Status pinjaman."
+        },
+        "slotKode": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Kode slot penyimpanan fisik."
+        },
+        "tanggalLunas": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Tanggal pelunasan (ISO string, opsional)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pencatatan pinjaman."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu perubahan terakhir pinjaman."
+        }
+      },
+      "required": [
+        "id",
+        "cif",
+        "numberLoan",
+        "namaKreditur",
+        "tanggalPerjanjianKredit",
+        "nomorPerjanjianKredit",
+        "plafon",
+        "status",
+        "createdAt"
+      ]
+    },
+    "LoanNumberLock": {
+      "title": "LoanNumberLock",
+      "description": "Dokumen kunci untuk menjaga keunikan nomor pinjaman dalam transaksi Firestore.",
+      "type": "object",
+      "properties": {
+        "numberLoan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor pinjaman."
+        },
+        "loanId": {
+          "type": "integer",
+          "description": "ID pinjaman pemilik nomor ini."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penguncian."
+        }
+      },
+      "required": ["numberLoan", "loanId", "updatedAt"]
+    },
+    "Jaminan": {
+      "title": "Jaminan",
+      "description": "Dokumen agunan/SK yang melekat pada sebuah pinjaman.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "ID numerik unik jaminan."
+        },
+        "loanId": {
+          "type": "integer",
+          "description": "Relasi ke ID pinjaman."
+        },
+        "jenis": {
+          "type": "string",
+          "enum": ["SK 100", "SK 80", "SK Aktif", "SK Taspen"],
+          "description": "Jenis dokumen SK jaminan."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama pada dokumen jaminan."
+        },
+        "nomor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nomor dokumen SK."
+        },
+        "tanggalSk": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tanggal SK (ISO string)."
+        },
+        "jenisBerkas": {
+          "type": "string",
+          "enum": ["ASLI", "COPY"],
+          "description": "Bentuk fisik berkas."
+        }
+      },
+      "required": ["id", "loanId", "jenis", "nama", "nomor", "tanggalSk", "jenisBerkas"]
+    },
+    "Slot": {
+      "title": "Slot",
+      "description": "Posisi penyimpanan fisik di dalam filing cabinet / laci.",
+      "type": "object",
+      "properties": {
+        "kode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Kode unik slot (mis. FC1-L1-1)."
+        },
+        "kabinet": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Kode filing cabinet (opsional)."
+        },
+        "laci": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Kode laci."
+        },
+        "rak": {
+          "type": "integer",
+          "description": "Nomor urut posisi di dalam laci."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["KOSONG", "TERISI"],
+          "description": "Status keterisian slot."
+        },
+        "loanId": {
+          "type": "integer",
+          "description": "ID pinjaman yang menempati slot (bila TERISI)."
+        },
+        "cif": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Nomor CIF yang menempati slot (bila TERISI)."
+        },
+        "occupiedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penempatan berkas."
+        }
+      },
+      "required": ["kode", "laci", "rak", "status"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan riwayat aktivitas pada arsip jaminan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "ID numerik riwayat aktivitas."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["INPUT", "EDIT", "PINDAH_LACI", "LUNAS", "HAPUS"],
+          "description": "Jenis aksi arsip."
+        },
+        "loanId": {
+          "type": "integer",
+          "description": "ID pinjaman terkait (opsional bila sudah dihapus)."
+        },
+        "numberLoan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor pinjaman terkait."
+        },
+        "cif": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor CIF terkait."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Ringkasan aktivitas."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Alasan/keterangan opsional."
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID pengguna pelaku aksi."
+        },
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Email pengguna pelaku aksi."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pencatatan aktivitas."
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "numberLoan",
+        "cif",
+        "summary",
+        "actorUid",
+        "actorEmail",
+        "createdAt"
+      ]
+    },
+    "EditRequest": {
+      "title": "EditRequest",
+      "description": "Pengajuan perubahan data/pindah laci oleh User untuk ditinjau Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "ID numerik permintaan edit."
+        },
+        "loanId": {
+          "type": "integer",
+          "description": "ID pinjaman yang diajukan perubahannya."
+        },
+        "cif": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "CIF pinjaman."
+        },
+        "numberLoan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nomor pinjaman."
+        },
+        "namaCustomer": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nama nasabah."
+        },
+        "requestedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pengaju (wajib sama dengan auth.uid)."
+        },
+        "requestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Email pengaju."
+        },
+        "requestedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama tampilan pengaju."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Alasan perubahan."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED", "USED"],
+          "description": "Status persetujuan."
+        },
+        "beforeSnapshot": {
+          "type": "object",
+          "description": "Snapshot data sebelum perubahan."
+        },
+        "afterPayload": {
+          "type": "object",
+          "description": "Payload data sesudah perubahan."
+        },
+        "changes": {
+          "type": "array",
+          "description": "Daftar ringkasan perubahan (maksimal 50 item)."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Catatan admin saat menyetujui/menolak."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Email admin peninjau."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu peninjauan."
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penerapan perubahan."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pengajuan."
+        }
+      },
+      "required": [
+        "id",
+        "loanId",
+        "cif",
+        "numberLoan",
+        "requestedByUid",
+        "requestedBy",
+        "requestedByName",
+        "reason",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profil pengguna Google dan status otorisasi RBAC."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/Counters" },
+      "description": "Counter ID numerik atomik aplikasi."
+    },
+    "/cif/{cifId}": {
+      "schema": { "$ref": "#/entities/Cif" },
+      "description": "Koleksi master data CIF nasabah."
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Koleksi arsip pinjaman."
+    },
+    "/loanNumbers/{numberKey}": {
+      "schema": { "$ref": "#/entities/LoanNumberLock" },
+      "description": "Kunci keunikan nomor pinjaman."
+    },
+    "/jaminan/{jaminanId}": {
+      "schema": { "$ref": "#/entities/Jaminan" },
+      "description": "Koleksi dokumen jaminan/SK."
+    },
+    "/slots/{slotId}": {
+      "schema": { "$ref": "#/entities/Slot" },
+      "description": "Koleksi slot penyimpanan fisik di filing cabinet/laci."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Riwayat aktivitas arsip."
+    },
+    "/editRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/EditRequest" },
+      "description": "Antrean persetujuan edit dan pindah laci dari user biasa."
+    }
+  }
+}

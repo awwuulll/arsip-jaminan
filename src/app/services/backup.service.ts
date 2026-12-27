@@ -1,5 +1,32 @@
 import { Injectable } from '@angular/core';
-import { db } from '../db/app.db';
+import {
+  Timestamp,
+  WriteBatch,
+  collection,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { auth, db, docKey, stripUndefined } from '../firebase/firebase';
+import { OperationType, handleFirestoreError } from '../firebase/firestore-errors';
+import {
+  COLLECTIONS,
+  auditLogDocRef,
+  commitInChunks,
+  countersRef,
+  jaminanDocRef,
+  loanDocRef,
+  mapAuditLog,
+  mapCif,
+  mapJaminan,
+  mapLoan,
+  mapSlot,
+  parseCounters,
+} from '../firebase/firestore-mappers';
 import { BACKUP_APP, BACKUP_VERSION, BackupCounts, BackupData, parseBackup } from './backup-format';
 import { XLSX_MIME_TYPE, serializeBackupXlsx } from './backup-xlsx';
 
@@ -7,29 +34,43 @@ const LAST_BACKUP_KEY = 'arsip-jaminan:last-backup-at';
 
 @Injectable({ providedIn: 'root' })
 export class BackupService {
-  /** Jumlah record per tabel, dipakai untuk ringkasan di halaman backup. */
+  /** Jumlah record per koleksi di Firestore. */
   async summary(): Promise<BackupCounts> {
-    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, async () => {
+    try {
       const [cif, loans, jaminan, slots] = await Promise.all([
-        db.cif.count(),
-        db.loans.count(),
-        db.jaminan.count(),
-        db.slots.count(),
+        getCountFromServer(collection(db, COLLECTIONS.cif)),
+        getCountFromServer(collection(db, COLLECTIONS.loans)),
+        getCountFromServer(collection(db, COLLECTIONS.jaminan)),
+        getCountFromServer(collection(db, COLLECTIONS.slots)),
       ]);
-      return { cif, loans, jaminan, slots };
-    });
+      return {
+        cif: cif.data().count,
+        loans: loans.data().count,
+        jaminan: jaminan.data().count,
+        slots: slots.data().count,
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, 'backup/summary');
+    }
   }
 
-  /** Seluruh isi database dalam bentuk objek siap disimpan sebagai JSON. */
+  /** Seluruh isi database Firestore dalam bentuk objek siap disimpan sebagai JSON. */
   async snapshot(): Promise<BackupData> {
-    return db.transaction('r', db.cif, db.loans, db.jaminan, db.slots, db.auditLogs, async () => {
-      const [cif, loans, jaminan, slots, auditLogs] = await Promise.all([
-        db.cif.toArray(),
-        db.loans.toArray(),
-        db.jaminan.toArray(),
-        db.slots.toArray(),
-        db.auditLogs.toArray(),
+    try {
+      const [cifSnap, loansSnap, jaminanSnap, slotsSnap, auditSnap] = await Promise.all([
+        getDocs(query(collection(db, COLLECTIONS.cif), limit(5000))),
+        getDocs(query(collection(db, COLLECTIONS.loans), limit(5000))),
+        getDocs(query(collection(db, COLLECTIONS.jaminan), limit(10000))),
+        getDocs(query(collection(db, COLLECTIONS.slots), limit(10000))),
+        getDocs(query(collection(db, COLLECTIONS.auditLogs), limit(5000))),
       ]);
+
+      const cif = cifSnap.docs.map((d) => mapCif(d.data() as Record<string, unknown>));
+      const loans = loansSnap.docs.map((d) => mapLoan(d.data() as Record<string, unknown>));
+      const jaminan = jaminanSnap.docs.map((d) => mapJaminan(d.data() as Record<string, unknown>));
+      const slots = slotsSnap.docs.map((d) => mapSlot(d.data() as Record<string, unknown>));
+      const auditLogs = auditSnap.docs.map((d) => mapAuditLog(d.data() as Record<string, unknown>));
+
       return {
         app: BACKUP_APP,
         version: BACKUP_VERSION,
@@ -46,10 +87,11 @@ export class BackupService {
         slots,
         auditLogs,
       };
-    });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'backup/snapshot');
+    }
   }
 
-  /** Unduh seluruh data sebagai file JSON dan catat waktu backup terakhir. */
   async downloadBackup(prefix = 'arsip-jaminan'): Promise<BackupCounts> {
     const data = await this.snapshot();
     this.download(data, prefix);
@@ -57,7 +99,6 @@ export class BackupService {
     return data.counts;
   }
 
-  /** Unduh seluruh data sebagai file Excel (.xlsx) dan catat waktu backup terakhir. */
   async downloadBackupXlsx(prefix = 'arsip-jaminan'): Promise<BackupCounts> {
     const data = await this.snapshot();
     const bytes = await serializeBackupXlsx(data);
@@ -69,46 +110,178 @@ export class BackupService {
     return data.counts;
   }
 
-  /** Salinan data yang sekarang, diunduh otomatis sebelum impor menimpa database. */
   async downloadSafetyCopy(): Promise<void> {
     this.download(await this.snapshot(), 'arsip-jaminan-sebelum-restore');
   }
 
-  /** Baca sekaligus validasi file backup sebelum ada data yang dihapus. */
   async readFile(file: File): Promise<BackupData> {
     return parseBackup(await file.text());
   }
 
-  /** Ganti seluruh isi database dengan data backup yang sudah lolos validasi. */
+  /**
+   * Ganti seluruh isi koleksi arsip Firestore dengan data backup JSON (khusus Admin).
+   * Kompatibel penuh dengan backup versi 1/2 dari IndexedDB maupun Firestore.
+   */
   async applyImport(data: BackupData): Promise<BackupCounts> {
-    await db.transaction(
-      'rw',
-      db.cif,
-      db.loans,
-      db.jaminan,
-      db.slots,
-      db.auditLogs,
-      async () => {
+    const actorUid = auth.currentUser?.uid ?? 'admin';
+    const actorEmail = auth.currentUser?.email?.trim().toLowerCase() ?? 'admin@local';
+
+    try {
+      const [oldCif, oldLoans, oldLocks, oldJaminan, oldSlots, oldAudit, countersSnap] =
         await Promise.all([
-          db.cif.clear(),
-          db.loans.clear(),
-          db.jaminan.clear(),
-          db.slots.clear(),
-          db.auditLogs.clear(),
+          getDocs(query(collection(db, COLLECTIONS.cif), limit(5000))),
+          getDocs(query(collection(db, COLLECTIONS.loans), limit(5000))),
+          getDocs(query(collection(db, COLLECTIONS.loanNumbers), limit(5000))),
+          getDocs(query(collection(db, COLLECTIONS.jaminan), limit(10000))),
+          getDocs(query(collection(db, COLLECTIONS.slots), limit(10000))),
+          getDocs(query(collection(db, COLLECTIONS.auditLogs), limit(5000))),
+          getDoc(countersRef()),
         ]);
-        await db.cif.bulkAdd(data.cif);
-        await db.loans.bulkAdd(data.loans);
-        await db.jaminan.bulkAdd(data.jaminan);
-        await db.slots.bulkAdd(data.slots);
-        if (data.auditLogs?.length) {
-          await db.auditLogs.bulkAdd(data.auditLogs);
-        }
-      },
-    );
-    return data.counts;
+
+      const deleteOps: Array<(batch: WriteBatch) => void> = [
+        ...oldCif.docs,
+        ...oldLoans.docs,
+        ...oldLocks.docs,
+        ...oldJaminan.docs,
+        ...oldSlots.docs,
+        ...oldAudit.docs,
+      ].map((d) => (batch) => {
+        batch.delete(d.ref);
+      });
+
+      if (deleteOps.length) {
+        await commitInChunks(deleteOps);
+      }
+
+      const writeOps: Array<(batch: WriteBatch) => void> = [];
+
+      for (const c of data.cif) {
+        writeOps.push((batch) => {
+          batch.set(
+            doc(db, COLLECTIONS.cif, docKey(c.cif)),
+            stripUndefined({
+              cif: c.cif.slice(0, 80),
+              nama: c.nama.slice(0, 160),
+              alamat: c.alamat?.slice(0, 400),
+              telepon: c.telepon?.slice(0, 40),
+              createdAt: Timestamp.fromDate(c.createdAt),
+            }),
+          );
+        });
+      }
+
+      let maxLoanId = 0;
+      for (const l of data.loans) {
+        if (!l.id) continue;
+        if (l.id > maxLoanId) maxLoanId = l.id;
+        writeOps.push((batch) => {
+          batch.set(
+            loanDocRef(l.id!),
+            stripUndefined({
+              id: l.id,
+              cif: l.cif.slice(0, 80),
+              numberLoan: l.numberLoan.slice(0, 80),
+              namaKreditur: l.namaKreditur.slice(0, 160),
+              tanggalPerjanjianKredit: l.tanggalPerjanjianKredit.slice(0, 40),
+              nomorPerjanjianKredit: l.nomorPerjanjianKredit.slice(0, 120),
+              plafon: l.plafon,
+              status: l.status,
+              slotKode: l.slotKode?.slice(0, 80),
+              tanggalLunas: l.tanggalLunas?.slice(0, 40),
+              createdAt: Timestamp.fromDate(l.createdAt),
+            }),
+          );
+          batch.set(doc(db, COLLECTIONS.loanNumbers, docKey(l.numberLoan)), {
+            numberLoan: l.numberLoan.slice(0, 80),
+            loanId: l.id,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+
+      let maxJaminanId = 0;
+      for (const j of data.jaminan) {
+        if (!j.id) continue;
+        if (j.id > maxJaminanId) maxJaminanId = j.id;
+        writeOps.push((batch) => {
+          batch.set(jaminanDocRef(j.id!), {
+            id: j.id,
+            loanId: j.loanId,
+            jenis: j.jenis,
+            nama: j.nama.slice(0, 160),
+            nomor: j.nomor.slice(0, 120),
+            tanggalSk: j.tanggalSk.slice(0, 40),
+            jenisBerkas: j.jenisBerkas,
+          });
+        });
+      }
+
+      for (const s of data.slots) {
+        writeOps.push((batch) => {
+          batch.set(
+            doc(db, COLLECTIONS.slots, docKey(s.kode)),
+            stripUndefined({
+              kode: s.kode.slice(0, 80),
+              kabinet: s.kabinet?.slice(0, 60),
+              laci: s.laci.slice(0, 60),
+              rak: s.rak,
+              status: s.status,
+              ...(s.status === 'TERISI'
+                ? {
+                    loanId: s.loanId,
+                    cif: s.cif?.slice(0, 80),
+                    occupiedAt: s.occupiedAt ? Timestamp.fromDate(s.occupiedAt) : undefined,
+                  }
+                : {}),
+            }),
+          );
+        });
+      }
+
+      let maxAuditId = 0;
+      const auditLogs = data.auditLogs ?? [];
+      auditLogs.forEach((a, idx) => {
+        const id = a.id && a.id >= 1 ? a.id : idx + 1;
+        if (id > maxAuditId) maxAuditId = id;
+        writeOps.push((batch) => {
+          batch.set(
+            auditLogDocRef(id),
+            stripUndefined({
+              id,
+              action: a.action,
+              loanId: a.loanId,
+              numberLoan: a.numberLoan.slice(0, 80),
+              cif: a.cif.slice(0, 80),
+              summary: a.summary.slice(0, 400),
+              reason: a.reason?.slice(0, 500),
+              actorUid: a.actorUid?.slice(0, 128) || actorUid,
+              actorEmail: a.actorEmail?.slice(0, 200) || actorEmail,
+              createdAt: Timestamp.fromDate(a.createdAt),
+            }),
+          );
+        });
+      });
+
+      const currentCounters = parseCounters(
+        countersSnap.exists() ? (countersSnap.data() as Record<string, unknown>) : undefined,
+      );
+      writeOps.push((batch) => {
+        batch.set(countersRef(), {
+          nextLoanId: Math.max(currentCounters.nextLoanId, maxLoanId + 1),
+          nextJaminanId: Math.max(currentCounters.nextJaminanId, maxJaminanId + 1),
+          nextAuditLogId: Math.max(currentCounters.nextAuditLogId, maxAuditId + 1),
+          nextEditRequestId: currentCounters.nextEditRequestId,
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+      await commitInChunks(writeOps);
+      return data.counts;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'backup/restore');
+    }
   }
 
-  /** Waktu backup terakhir yang tercatat di browser ini, atau null. */
   lastBackupAt(): string | null {
     try {
       return localStorage.getItem(LAST_BACKUP_KEY);
@@ -121,7 +294,7 @@ export class BackupService {
     try {
       localStorage.setItem(LAST_BACKUP_KEY, iso);
     } catch {
-      // Mode privat: gagal menyimpan penanda bukan alasan menggagalkan backup.
+      // Abaikan jika penyimpanan lokal tidak tersedia
     }
   }
 

@@ -86,6 +86,10 @@ export class AppComponent {
         }
       });
 
+    this.destroyRef.onDestroy(() => {
+      this.auth.destroy();
+    });
+
     void this.bootstrapAuth();
   }
 
@@ -119,7 +123,7 @@ export class AppComponent {
   }
 
   async logout(): Promise<void> {
-    this.auth.logout();
+    await this.auth.logout();
     this.editReqSvc.pendingCount.set(0);
     await this.router.navigate(['/login']);
   }

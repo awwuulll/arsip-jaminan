@@ -1,5 +1,30 @@
 import { Injectable } from '@angular/core';
-import { db } from '../db/app.db';
+import {
+  collection,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
+} from 'firebase/firestore';
+import { auth, db, docKey, stripUndefined } from '../firebase/firebase';
+import { OperationType, handleFirestoreError } from '../firebase/firestore-errors';
+import {
+  COLLECTIONS,
+  auditLogDocRef,
+  jaminanDocRef,
+  loanDocRef,
+  mapCif,
+  mapJaminan,
+  mapLoan,
+  mapSlot,
+  readCountersInTx,
+  writeCountersInTx,
+} from '../firebase/firestore-mappers';
 import { Cif, Jaminan, Loan, Slot } from '../models';
 
 export interface LoanDetail {
@@ -48,90 +73,150 @@ function normalizeJaminan(
   }
   return jaminan.map((j, index) => ({
     jenis: j.jenis,
-    nama: requireText(j.nama, `Nama jaminan #${index + 1} wajib diisi`),
-    nomor: requireText(j.nomor, `Nomor jaminan #${index + 1} wajib diisi`),
-    tanggalSk: requireValidIsoDate(j.tanggalSk, `Tanggal SK jaminan #${index + 1} tidak valid`),
+    nama: requireText(j.nama, `Nama jaminan #${index + 1} wajib diisi`).slice(0, 160),
+    nomor: requireText(j.nomor, `Nomor jaminan #${index + 1} wajib diisi`).slice(0, 120),
+    tanggalSk: requireValidIsoDate(
+      j.tanggalSk,
+      `Tanggal SK jaminan #${index + 1} tidak valid`,
+    ).slice(0, 40),
     jenisBerkas: j.jenisBerkas,
   }));
 }
 
+function currentActor(): { actorUid: string; actorEmail: string } {
+  const user = auth.currentUser;
+  if (!user || !user.uid || !user.email) {
+    throw new Error('Sesi pengguna tidak valid. Silakan login kembali.');
+  }
+  return {
+    actorUid: user.uid,
+    actorEmail: user.email.trim().toLowerCase(),
+  };
+}
+
+function isBusinessError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message;
+  return (
+    msg.includes('wajib diisi') ||
+    msg.includes('tidak valid') ||
+    msg.includes('tidak ditemukan') ||
+    msg.includes('sudah terpakai') ||
+    msg.includes('sudah penuh') ||
+    msg.includes('sudah ada') ||
+    msg.includes('sudah berstatus LUNAS') ||
+    msg.includes('Sesi pengguna')
+  );
+}
+
 @Injectable({ providedIn: 'root' })
 export class LoanService {
-  getAll() {
-    return db.loans.toArray();
+  async getAll(): Promise<Loan[]> {
+    try {
+      const q = query(collection(db, COLLECTIONS.loans), limit(2000));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => mapLoan(d.data() as Record<string, unknown>));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.loans);
+    }
   }
 
-  getAllJaminan() {
-    return db.jaminan.toArray();
+  async getAllJaminan(): Promise<Jaminan[]> {
+    try {
+      const q = query(collection(db, COLLECTIONS.jaminan), limit(5000));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => mapJaminan(d.data() as Record<string, unknown>));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.jaminan);
+    }
   }
 
   async getDetail(id: number): Promise<LoanDetail> {
-    const loan = await db.loans.get(id);
-    if (!loan) throw new Error('Loan tidak ditemukan');
-    const [jaminan, slot, cif] = await Promise.all([
-      db.jaminan.where('loanId').equals(id).toArray(),
-      loan.slotKode ? db.slots.get(loan.slotKode) : Promise.resolve(undefined),
-      db.cif.get(loan.cif),
-    ]);
-    return { loan, jaminan, slot, cif };
+    try {
+      const loanSnap = await getDoc(loanDocRef(id));
+      if (!loanSnap.exists()) throw new Error('Loan tidak ditemukan');
+      const loan = mapLoan(loanSnap.data() as Record<string, unknown>);
+
+      const [jaminanSnap, slotSnap, cifSnap] = await Promise.all([
+        getDocs(query(collection(db, COLLECTIONS.jaminan), where('loanId', '==', id), limit(200))),
+        loan.slotKode ? getDoc(doc(db, COLLECTIONS.slots, docKey(loan.slotKode))) : Promise.resolve(null),
+        getDoc(doc(db, COLLECTIONS.cif, docKey(loan.cif))),
+      ]);
+
+      return {
+        loan,
+        jaminan: jaminanSnap.docs.map((d) => mapJaminan(d.data() as Record<string, unknown>)),
+        slot: slotSnap && slotSnap.exists() ? mapSlot(slotSnap.data() as Record<string, unknown>) : undefined,
+        cif: cifSnap.exists() ? mapCif(cifSnap.data() as Record<string, unknown>) : undefined,
+      };
+    } catch (err) {
+      if (isBusinessError(err)) throw err;
+      handleFirestoreError(err, OperationType.GET, `${COLLECTIONS.loans}/${id}`);
+    }
   }
 
-  async createLoan(p: CreateLoanPayload) {
-    const cif = requireText(p.cif, 'CIF wajib diisi');
-    const numberLoan = requireText(p.numberLoan, 'Nomor pinjaman wajib diisi');
-    const namaKreditur = requireText(p.namaKreditur, 'Nama kreditur wajib diisi');
+  async createLoan(p: CreateLoanPayload): Promise<number> {
+    const cif = requireText(p.cif, 'CIF wajib diisi').slice(0, 80);
+    const numberLoan = requireText(p.numberLoan, 'Nomor pinjaman wajib diisi').slice(0, 80);
+    const namaKreditur = requireText(p.namaKreditur, 'Nama kreditur wajib diisi').slice(0, 160);
     const nomorPerjanjianKredit = requireText(
       p.nomorPerjanjianKredit,
       'Nomor perjanjian kredit wajib diisi',
-    );
+    ).slice(0, 120);
     const tanggalPerjanjianKredit = requireValidIsoDate(
       p.tanggalPerjanjianKredit,
       'Tanggal perjanjian kredit tidak valid',
-    );
-    const slotKode = requireText(p.slotKode, 'Slot penyimpanan wajib diisi');
+    ).slice(0, 40);
+    const slotKode = requireText(p.slotKode, 'Slot penyimpanan wajib diisi').slice(0, 80);
     if (typeof p.plafon !== 'number' || !Number.isFinite(p.plafon) || p.plafon <= 0) {
       throw new Error('Plafon harus lebih dari 0');
     }
 
     const jaminanList = normalizeJaminan(p.jaminan);
-    const reason = p.reason?.trim() || undefined;
+    const reason = p.reason?.trim().slice(0, 500) || undefined;
+    const { actorUid, actorEmail } = currentActor();
 
-    return db.transaction(
-      'rw',
-      db.cif,
-      db.loans,
-      db.jaminan,
-      db.slots,
-      db.auditLogs,
-      async () => {
-        const slot = await db.slots.get(slotKode);
-        if (!slot) throw new Error('Slot tidak ditemukan');
+    const slotRef = doc(db, COLLECTIONS.slots, docKey(slotKode));
+    const cifRef = doc(db, COLLECTIONS.cif, docKey(cif));
+    const numberLockRef = doc(db, COLLECTIONS.loanNumbers, docKey(numberLoan));
+
+    try {
+      return await runTransaction(db, async (tx) => {
+        // 1. Seluruh pembacaan dilakukan sebelum penulisan
+        const [counters, slotSnap, cifSnap, lockSnap] = await Promise.all([
+          readCountersInTx(tx),
+          tx.get(slotRef),
+          tx.get(cifRef),
+          tx.get(numberLockRef),
+        ]);
+
+        if (!slotSnap.exists()) throw new Error('Slot tidak ditemukan');
+        const slot = mapSlot(slotSnap.data() as Record<string, unknown>);
         if (slot.status === 'TERISI') throw new Error(`Slot ${slotKode} sudah terpakai`);
+        if (lockSnap.exists()) throw new Error(`Nomor pinjaman ${numberLoan} sudah ada`);
 
-        const laciSlots = await db.slots.where('laci').equals(slot.laci).toArray();
-        const occupiedInLaci = laciSlots.filter((s) => s.status === 'TERISI').length;
-        if (occupiedInLaci >= laciSlots.length) {
-          throw new Error(
-            `Laci ${slot.laci} sudah penuh (${occupiedInLaci}/${laciSlots.length} berkas). Hapus atau lunasi berkas di laci ini terlebih dahulu.`,
-          );
-        }
+        const loanId = counters.nextLoanId;
+        const firstJaminanId = counters.nextJaminanId;
+        const auditLogId = counters.nextAuditLogId;
 
-        // Cek nomor pinjaman duplikat
-        const dup = await db.loans.where('numberLoan').equals(numberLoan).first();
-        if (dup) throw new Error(`Nomor pinjaman ${numberLoan} sudah ada`);
+        // 2. Penulisan atomik
+        writeCountersInTx(tx, {
+          ...counters,
+          nextLoanId: loanId + 1,
+          nextJaminanId: firstJaminanId + jaminanList.length,
+          nextAuditLogId: auditLogId + 1,
+        });
 
-        // Pastikan CIF ada di dalam transaksi yang sama agar tidak meninggalkan data yatim
-        const existingCif = await db.cif.get(cif);
-        if (!existingCif) {
-          await db.cif.add({
+        if (!cifSnap.exists()) {
+          tx.set(cifRef, {
             cif,
-            nama: p.namaCustomer?.trim() || cif,
-            createdAt: new Date(),
+            nama: (p.namaCustomer?.trim() || cif).slice(0, 160),
+            createdAt: serverTimestamp(),
           });
         }
 
-        const now = new Date();
-        const loanId = await db.loans.add({
+        tx.set(loanDocRef(loanId), {
+          id: loanId,
           cif,
           numberLoan,
           namaKreditur,
@@ -140,249 +225,389 @@ export class LoanService {
           plafon: p.plafon,
           status: 'AKTIF',
           slotKode,
-          createdAt: now,
+          createdAt: serverTimestamp(),
         });
 
-        await db.jaminan.bulkAdd(jaminanList.map((j) => ({ ...j, loanId })));
+        tx.set(numberLockRef, {
+          numberLoan,
+          loanId,
+          updatedAt: serverTimestamp(),
+        });
 
-        await db.slots.update(slotKode, {
+        jaminanList.forEach((j, idx) => {
+          const jId = firstJaminanId + idx;
+          tx.set(jaminanDocRef(jId), {
+            ...j,
+            id: jId,
+            loanId,
+          });
+        });
+
+        tx.update(slotRef, {
           status: 'TERISI',
           loanId,
           cif,
-          occupiedAt: now,
+          occupiedAt: serverTimestamp(),
         });
 
-        await db.auditLogs.add({
-          action: 'INPUT',
-          loanId,
-          numberLoan,
-          cif,
-          summary: `Berkas masuk ke posisi ${slotKode} (${jaminanList.length} jaminan).`,
-          reason,
-          createdAt: now,
-        });
+        tx.set(
+          auditLogDocRef(auditLogId),
+          stripUndefined({
+            id: auditLogId,
+            action: 'INPUT',
+            loanId,
+            numberLoan,
+            cif,
+            summary: `Berkas masuk ke posisi ${slotKode} (${jaminanList.length} jaminan).`.slice(
+              0,
+              400,
+            ),
+            reason,
+            actorUid,
+            actorEmail,
+            createdAt: serverTimestamp(),
+          }),
+        );
 
         return loanId;
-      },
-    );
+      });
+    } catch (err) {
+      if (isBusinessError(err)) throw err;
+      handleFirestoreError(err, OperationType.WRITE, COLLECTIONS.loans);
+    }
   }
 
   async updateLoan(loanId: number, p: UpdateLoanPayload): Promise<void> {
-    const cif = requireText(p.cif, 'CIF wajib diisi');
-    const numberLoan = requireText(p.numberLoan, 'Nomor pinjaman wajib diisi');
-    const namaKreditur = requireText(p.namaKreditur, 'Nama kreditur wajib diisi');
+    const cif = requireText(p.cif, 'CIF wajib diisi').slice(0, 80);
+    const numberLoan = requireText(p.numberLoan, 'Nomor pinjaman wajib diisi').slice(0, 80);
+    const namaKreditur = requireText(p.namaKreditur, 'Nama kreditur wajib diisi').slice(0, 160);
     const nomorPerjanjianKredit = requireText(
       p.nomorPerjanjianKredit,
       'Nomor perjanjian kredit wajib diisi',
-    );
+    ).slice(0, 120);
     const tanggalPerjanjianKredit = requireValidIsoDate(
       p.tanggalPerjanjianKredit,
       'Tanggal perjanjian kredit tidak valid',
-    );
+    ).slice(0, 40);
     if (typeof p.plafon !== 'number' || !Number.isFinite(p.plafon) || p.plafon <= 0) {
       throw new Error('Plafon harus lebih dari 0');
     }
 
     const jaminanList = normalizeJaminan(p.jaminan);
-    const reason = p.reason?.trim() || undefined;
+    const reason = p.reason?.trim().slice(0, 500) || undefined;
+    const { actorUid, actorEmail } = currentActor();
 
-    return db.transaction(
-      'rw',
-      db.cif,
-      db.loans,
-      db.jaminan,
-      db.slots,
-      db.auditLogs,
-      async () => {
-        const existingLoan = await db.loans.get(loanId);
-        if (!existingLoan) throw new Error('Loan tidak ditemukan');
+    // Ambil daftar ID jaminan lama di luar transaksi (query tidak tersedia di Web SDK transaction)
+    const oldJaminanSnap = await getDocs(
+      query(collection(db, COLLECTIONS.jaminan), where('loanId', '==', loanId), limit(200)),
+    );
+    const oldJaminanRefs = oldJaminanSnap.docs.map((d) => d.ref);
 
-        // Cek nomor pinjaman duplikat selain diri sendiri
-        const dup = await db.loans.where('numberLoan').equals(numberLoan).first();
-        if (dup && dup.id !== loanId) {
-          throw new Error(`Nomor pinjaman ${numberLoan} sudah ada`);
-        }
+    try {
+      await runTransaction(db, async (tx) => {
+        const lRef = loanDocRef(loanId);
+        const cifRef = doc(db, COLLECTIONS.cif, docKey(cif));
+        const newLockRef = doc(db, COLLECTIONS.loanNumbers, docKey(numberLoan));
 
-        // Pastikan CIF ada / perbarui nama bila diisi
-        const existingCif = await db.cif.get(cif);
-        const trimmedName = p.namaCustomer?.trim();
-        if (!existingCif) {
-          await db.cif.add({
-            cif,
-            nama: trimmedName || cif,
-            createdAt: new Date(),
-          });
-        } else if (trimmedName && trimmedName !== existingCif.nama) {
-          await db.cif.update(cif, { nama: trimmedName });
+        const [counters, loanSnap, cifSnap, newLockSnap] = await Promise.all([
+          readCountersInTx(tx),
+          tx.get(lRef),
+          tx.get(cifRef),
+          tx.get(newLockRef),
+        ]);
+
+        if (!loanSnap.exists()) throw new Error('Loan tidak ditemukan');
+        const existingLoan = mapLoan(loanSnap.data() as Record<string, unknown>);
+
+        if (newLockSnap.exists()) {
+          const lockData = newLockSnap.data() as Record<string, unknown>;
+          if (Number(lockData['loanId']) !== loanId) {
+            throw new Error(`Nomor pinjaman ${numberLoan} sudah ada`);
+          }
         }
 
         const oldSlotKode = existingLoan.slotKode;
         let nextSlotKode = oldSlotKode;
         let movedFromTo: { from: string; to: string } | null = null;
-        const now = new Date();
+        let newSlotRef = null as ReturnType<typeof doc> | null;
+        let oldSlotRef = null as ReturnType<typeof doc> | null;
+        let oldSlotData: Slot | null = null;
 
         if (existingLoan.status === 'AKTIF') {
           const requestedSlot = requireText(
             p.slotKode ?? oldSlotKode ?? '',
             'Slot penyimpanan wajib diisi',
-          );
+          ).slice(0, 80);
+
           if (requestedSlot !== oldSlotKode) {
-            const newSlot = await db.slots.get(requestedSlot);
-            if (!newSlot) throw new Error('Slot tujuan tidak ditemukan');
+            newSlotRef = doc(db, COLLECTIONS.slots, docKey(requestedSlot));
+            const newSlotSnap = await tx.get(newSlotRef);
+            if (!newSlotSnap.exists()) throw new Error('Slot tujuan tidak ditemukan');
+            const newSlot = mapSlot(newSlotSnap.data() as Record<string, unknown>);
             if (newSlot.status === 'TERISI' && newSlot.loanId !== loanId) {
               throw new Error(`Slot ${requestedSlot} sudah terpakai`);
             }
 
-            const laciSlots = await db.slots.where('laci').equals(newSlot.laci).toArray();
-            const occupiedInLaci = laciSlots.filter(
-              (s) => s.status === 'TERISI' && s.loanId !== loanId,
-            ).length;
-            if (occupiedInLaci >= laciSlots.length) {
-              throw new Error(
-                `Laci ${newSlot.laci} sudah penuh (${occupiedInLaci}/${laciSlots.length} berkas). Hapus atau lunasi berkas di laci ini terlebih dahulu.`,
-              );
-            }
-
             if (oldSlotKode) {
-              const oldSlot = await db.slots.get(oldSlotKode);
-              if (oldSlot && oldSlot.loanId === loanId) {
-                await db.slots.update(oldSlotKode, {
-                  status: 'KOSONG',
-                  loanId: undefined,
-                  cif: undefined,
-                  occupiedAt: undefined,
-                });
+              oldSlotRef = doc(db, COLLECTIONS.slots, docKey(oldSlotKode));
+              const oldSlotSnap = await tx.get(oldSlotRef);
+              if (oldSlotSnap.exists()) {
+                oldSlotData = mapSlot(oldSlotSnap.data() as Record<string, unknown>);
               }
             }
-
-            await db.slots.update(requestedSlot, {
-              status: 'TERISI',
-              loanId,
-              cif,
-              occupiedAt: now,
-            });
 
             nextSlotKode = requestedSlot;
             movedFromTo = { from: oldSlotKode ?? '-', to: requestedSlot };
           } else if (oldSlotKode) {
-            // Sinkronkan CIF pada slot aktif bila CIF berubah
-            await db.slots.update(oldSlotKode, { cif });
+            oldSlotRef = doc(db, COLLECTIONS.slots, docKey(oldSlotKode));
+            const oldSlotSnap = await tx.get(oldSlotRef);
+            if (oldSlotSnap.exists()) {
+              oldSlotData = mapSlot(oldSlotSnap.data() as Record<string, unknown>);
+            }
           }
         }
 
-        await db.loans.update(loanId, {
-          cif,
-          numberLoan,
-          namaKreditur,
-          tanggalPerjanjianKredit,
-          nomorPerjanjianKredit,
-          plafon: p.plafon,
-          slotKode: nextSlotKode,
+        const firstJaminanId = counters.nextJaminanId;
+        const auditLogId = counters.nextAuditLogId;
+
+        // ---- Seluruh penulisan setelah semua pembacaan ----
+        writeCountersInTx(tx, {
+          ...counters,
+          nextJaminanId: firstJaminanId + jaminanList.length,
+          nextAuditLogId: auditLogId + 1,
         });
 
-        await db.jaminan.where('loanId').equals(loanId).delete();
-        await db.jaminan.bulkAdd(jaminanList.map((j) => ({ ...j, loanId })));
-
-        if (movedFromTo) {
-          await db.auditLogs.add({
-            action: 'PINDAH_LACI',
-            loanId,
-            numberLoan,
+        const trimmedName = p.namaCustomer?.trim().slice(0, 160);
+        if (!cifSnap.exists()) {
+          tx.set(cifRef, {
             cif,
-            summary: `Berkas dipindah dari ${movedFromTo.from} ke ${movedFromTo.to} (${jaminanList.length} jaminan).`,
-            reason,
-            createdAt: now,
+            nama: trimmedName || cif,
+            createdAt: serverTimestamp(),
           });
-        } else {
-          await db.auditLogs.add({
-            action: 'EDIT',
-            loanId,
-            numberLoan,
-            cif,
-            summary: `Data pinjaman dan jaminan diperbarui (${jaminanList.length} jaminan).`,
-            reason,
-            createdAt: now,
-          });
+        } else if (trimmedName) {
+          const existingCif = mapCif(cifSnap.data() as Record<string, unknown>);
+          if (trimmedName !== existingCif.nama) {
+            tx.update(cifRef, { nama: trimmedName });
+          }
         }
-      },
-    );
+
+        if (movedFromTo && newSlotRef) {
+          if (oldSlotRef && oldSlotData && oldSlotData.loanId === loanId) {
+            tx.update(oldSlotRef, {
+              status: 'KOSONG',
+              loanId: deleteField(),
+              cif: deleteField(),
+              occupiedAt: deleteField(),
+            });
+          }
+          tx.update(newSlotRef, {
+            status: 'TERISI',
+            loanId,
+            cif,
+            occupiedAt: serverTimestamp(),
+          });
+        } else if (oldSlotRef && oldSlotData && oldSlotData.loanId === loanId) {
+          tx.update(oldSlotRef, { cif });
+        }
+
+        if (existingLoan.numberLoan !== numberLoan) {
+          tx.delete(doc(db, COLLECTIONS.loanNumbers, docKey(existingLoan.numberLoan)));
+        }
+        tx.set(newLockRef, {
+          numberLoan,
+          loanId,
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.update(
+          lRef,
+          stripUndefined({
+            cif,
+            numberLoan,
+            namaKreditur,
+            tanggalPerjanjianKredit,
+            nomorPerjanjianKredit,
+            plafon: p.plafon,
+            slotKode: nextSlotKode,
+            updatedAt: serverTimestamp(),
+          }),
+        );
+
+        for (const ref of oldJaminanRefs) {
+          tx.delete(ref);
+        }
+        jaminanList.forEach((j, idx) => {
+          const jId = firstJaminanId + idx;
+          tx.set(jaminanDocRef(jId), {
+            ...j,
+            id: jId,
+            loanId,
+          });
+        });
+
+        tx.set(
+          auditLogDocRef(auditLogId),
+          stripUndefined({
+            id: auditLogId,
+            action: movedFromTo ? 'PINDAH_LACI' : 'EDIT',
+            loanId,
+            numberLoan,
+            cif,
+            summary: movedFromTo
+              ? `Berkas dipindah dari ${movedFromTo.from} ke ${movedFromTo.to} (${jaminanList.length} jaminan).`.slice(
+                  0,
+                  400,
+                )
+              : `Data pinjaman dan jaminan diperbarui (${jaminanList.length} jaminan).`.slice(
+                  0,
+                  400,
+                ),
+            reason,
+            actorUid,
+            actorEmail,
+            createdAt: serverTimestamp(),
+          }),
+        );
+      });
+    } catch (err) {
+      if (isBusinessError(err)) throw err;
+      handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.loans}/${loanId}`);
+    }
   }
 
-  async markLunas(loanId: number, reason?: string) {
-    const cleanReason = reason?.trim() || undefined;
-    return db.transaction('rw', db.loans, db.slots, db.auditLogs, async () => {
-      const loan = await db.loans.get(loanId);
-      if (!loan) throw new Error('Loan tidak ditemukan');
-      if (loan.status === 'LUNAS') {
-        throw new Error(`Pinjaman ${loan.numberLoan} sudah berstatus LUNAS`);
-      }
+  async markLunas(loanId: number, reason?: string): Promise<void> {
+    const cleanReason = reason?.trim().slice(0, 500) || undefined;
+    const { actorUid, actorEmail } = currentActor();
 
-      const now = new Date();
-      await db.loans.update(loanId, {
-        status: 'LUNAS',
-        tanggalLunas: now.toISOString(),
-      });
+    try {
+      await runTransaction(db, async (tx) => {
+        const lRef = loanDocRef(loanId);
+        const [counters, loanSnap] = await Promise.all([readCountersInTx(tx), tx.get(lRef)]);
+        if (!loanSnap.exists()) throw new Error('Loan tidak ditemukan');
+        const loan = mapLoan(loanSnap.data() as Record<string, unknown>);
+        if (loan.status === 'LUNAS') {
+          throw new Error(`Pinjaman ${loan.numberLoan} sudah berstatus LUNAS`);
+        }
 
-      if (loan.slotKode) {
-        const slot = await db.slots.get(loan.slotKode);
-        if (slot && slot.loanId === loanId) {
-          await db.slots.update(loan.slotKode, {
+        let slotRef = null as ReturnType<typeof doc> | null;
+        let slotData: Slot | null = null;
+        if (loan.slotKode) {
+          slotRef = doc(db, COLLECTIONS.slots, docKey(loan.slotKode));
+          const slotSnap = await tx.get(slotRef);
+          if (slotSnap.exists()) {
+            slotData = mapSlot(slotSnap.data() as Record<string, unknown>);
+          }
+        }
+
+        const auditLogId = counters.nextAuditLogId;
+        writeCountersInTx(tx, { ...counters, nextAuditLogId: auditLogId + 1 });
+
+        tx.update(lRef, {
+          status: 'LUNAS',
+          tanggalLunas: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        });
+
+        if (slotRef && slotData && slotData.loanId === loanId) {
+          tx.update(slotRef, {
             status: 'KOSONG',
-            loanId: undefined,
-            cif: undefined,
-            occupiedAt: undefined,
+            loanId: deleteField(),
+            cif: deleteField(),
+            occupiedAt: deleteField(),
           });
         }
-      }
 
-      await db.auditLogs.add({
-        action: 'LUNAS',
-        loanId,
-        numberLoan: loan.numberLoan,
-        cif: loan.cif,
-        summary: loan.slotKode
-          ? `Pinjaman ditandai LUNAS; slot ${loan.slotKode} dikosongkan.`
-          : 'Pinjaman ditandai LUNAS.',
-        reason: cleanReason,
-        createdAt: now,
+        tx.set(
+          auditLogDocRef(auditLogId),
+          stripUndefined({
+            id: auditLogId,
+            action: 'LUNAS',
+            loanId,
+            numberLoan: loan.numberLoan,
+            cif: loan.cif,
+            summary: loan.slotKode
+              ? `Pinjaman ditandai LUNAS; slot ${loan.slotKode} dikosongkan.`
+              : 'Pinjaman ditandai LUNAS.',
+            reason: cleanReason,
+            actorUid,
+            actorEmail,
+            createdAt: serverTimestamp(),
+          }),
+        );
       });
-    });
+    } catch (err) {
+      if (isBusinessError(err)) throw err;
+      handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.loans}/${loanId}`);
+    }
   }
 
   async deleteLoan(loanId: number, reason?: string): Promise<void> {
-    const cleanReason = reason?.trim() || undefined;
-    return db.transaction('rw', db.loans, db.jaminan, db.slots, db.auditLogs, async () => {
-      const loan = await db.loans.get(loanId);
-      if (!loan) throw new Error('Loan tidak ditemukan');
+    const cleanReason = reason?.trim().slice(0, 500) || undefined;
+    const { actorUid, actorEmail } = currentActor();
 
-      await db.jaminan.where('loanId').equals(loanId).delete();
+    const jaminanSnap = await getDocs(
+      query(collection(db, COLLECTIONS.jaminan), where('loanId', '==', loanId), limit(200)),
+    );
+    const jaminanRefs = jaminanSnap.docs.map((d) => d.ref);
 
-      if (loan.slotKode) {
-        const slot = await db.slots.get(loan.slotKode);
-        if (slot && slot.loanId === loanId) {
-          await db.slots.update(loan.slotKode, {
+    try {
+      await runTransaction(db, async (tx) => {
+        const lRef = loanDocRef(loanId);
+        const [counters, loanSnap] = await Promise.all([readCountersInTx(tx), tx.get(lRef)]);
+        if (!loanSnap.exists()) throw new Error('Loan tidak ditemukan');
+        const loan = mapLoan(loanSnap.data() as Record<string, unknown>);
+
+        let slotRef = null as ReturnType<typeof doc> | null;
+        let slotData: Slot | null = null;
+        if (loan.slotKode) {
+          slotRef = doc(db, COLLECTIONS.slots, docKey(loan.slotKode));
+          const slotSnap = await tx.get(slotRef);
+          if (slotSnap.exists()) {
+            slotData = mapSlot(slotSnap.data() as Record<string, unknown>);
+          }
+        }
+
+        const auditLogId = counters.nextAuditLogId;
+        writeCountersInTx(tx, { ...counters, nextAuditLogId: auditLogId + 1 });
+
+        for (const ref of jaminanRefs) {
+          tx.delete(ref);
+        }
+
+        if (slotRef && slotData && slotData.loanId === loanId) {
+          tx.update(slotRef, {
             status: 'KOSONG',
-            loanId: undefined,
-            cif: undefined,
-            occupiedAt: undefined,
+            loanId: deleteField(),
+            cif: deleteField(),
+            occupiedAt: deleteField(),
           });
         }
-      }
 
-      await db.auditLogs.add({
-        action: 'HAPUS',
-        loanId: undefined,
-        numberLoan: loan.numberLoan,
-        cif: loan.cif,
-        summary:
-          loan.status === 'AKTIF' && loan.slotKode
-            ? `Berkas dihapus; slot ${loan.slotKode} dikosongkan.`
-            : 'Berkas dihapus dari arsip.',
-        reason: cleanReason,
-        createdAt: new Date(),
+        tx.delete(doc(db, COLLECTIONS.loanNumbers, docKey(loan.numberLoan)));
+
+        tx.set(
+          auditLogDocRef(auditLogId),
+          stripUndefined({
+            id: auditLogId,
+            action: 'HAPUS',
+            numberLoan: loan.numberLoan,
+            cif: loan.cif,
+            summary:
+              loan.status === 'AKTIF' && loan.slotKode
+                ? `Berkas dihapus; slot ${loan.slotKode} dikosongkan.`
+                : 'Berkas dihapus dari arsip.',
+            reason: cleanReason,
+            actorUid,
+            actorEmail,
+            createdAt: serverTimestamp(),
+          }),
+        );
+
+        tx.delete(lRef);
       });
-
-      await db.loans.delete(loanId);
-    });
+    } catch (err) {
+      if (isBusinessError(err)) throw err;
+      handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.loans}/${loanId}`);
+    }
   }
 }
