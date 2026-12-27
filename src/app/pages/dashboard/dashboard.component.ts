@@ -857,7 +857,7 @@ export class DashboardComponent implements OnInit {
     const iso = this.backupSvc.lastBackupAt();
     if (!iso) {
       this.backupWarning.set(
-        'Anda belum pernah mengunduh backup dari browser ini. Unduh cadangan secara berkala untuk menghindari kehilangan arsip.',
+        'Belum ada cadangan tambahan di luar Cloud Firestore. Unduh file backup secara berkala untuk arsip cadangan Anda.',
       );
       return;
     }

@@ -43,6 +43,7 @@ import {
 import { errorMessage } from '../../utils/error-message';
 import {
   alphabeticOnlyValidator,
+  generalNameValidator,
   notBlankValidator,
   numericOnlyValidator,
   toValidDate,
@@ -118,13 +119,14 @@ export class LoanFormComponent implements OnInit {
 
   allSlots = signal<Slot[]>([]);
   selectedLaci = signal<string>('');
+  showSlotGrid = signal(true);
   existingCifs = signal<Cif[]>([]);
   slotsLoading = signal(true);
   saving = signal(false);
 
   form = this.fb.group({
     cif: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
-    namaCustomer: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
+    namaCustomer: ['', [Validators.required, notBlankValidator, generalNameValidator]],
     numberLoan: ['', [Validators.required, notBlankValidator, numericOnlyValidator]],
     namaKreditur: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
     tanggalPerjanjianKredit: [new Date(), [Validators.required, validDateValidator]],
@@ -180,6 +182,22 @@ export class LoanFormComponent implements OnInit {
     const laci = this.selectedLaci();
     if (!laci) return null;
     return this.laciSummaries().find((item) => item.laci === laci) ?? null;
+  });
+
+  private cifNameMap = computed(() => {
+    const map = new Map<string, string>();
+    for (const c of this.existingCifs()) {
+      map.set(c.cif, c.nama);
+    }
+    return map;
+  });
+
+  selectedLaciSlots = computed<Slot[]>(() => {
+    const laci = this.selectedLaci();
+    if (!laci) return [];
+    return this.allSlots()
+      .filter((s) => s.laci === laci)
+      .sort((a, b) => a.rak - b.rak);
   });
 
   private cifInput = toSignal(
@@ -334,7 +352,7 @@ export class LoanFormComponent implements OnInit {
         this.jaminanArray.push(
           this.fb.group({
             jenis: [j.jenis, Validators.required],
-            nama: [j.nama, [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
+            nama: [j.nama, [Validators.required, notBlankValidator, generalNameValidator]],
             nomor: [j.nomor, [Validators.required, notBlankValidator]],
             tanggalSk: [toValidDate(j.tanggalSk) ?? new Date(), [Validators.required, validDateValidator]],
             jenisBerkas: [j.jenisBerkas, Validators.required],
@@ -353,6 +371,7 @@ export class LoanFormComponent implements OnInit {
       this.selectedLaci.set(laciKode);
       this.form.controls.slotKode.setValue(origSlot);
       this.form.controls.slotKode.setErrors(null);
+      this.showSlotGrid.set(true);
       return;
     }
 
@@ -366,6 +385,37 @@ export class LoanFormComponent implements OnInit {
     this.selectedLaci.set(summary.laci);
     this.form.controls.slotKode.setValue(summary.firstEmptyKode);
     this.form.controls.slotKode.setErrors(null);
+    this.showSlotGrid.set(true);
+  }
+
+  toggleSlotGrid(): void {
+    this.showSlotGrid.update((open) => !open);
+  }
+
+  isSlotCurrent(slot: Slot): boolean {
+    return (
+      this.isEditMode() &&
+      this.editingStatus() === 'AKTIF' &&
+      slot.kode === this.originalSlotKode()
+    );
+  }
+
+  isSlotSelectable(slot: Slot): boolean {
+    return slot.status === 'KOSONG' || this.isSlotCurrent(slot);
+  }
+
+  getSlotCustomerName(slot: Slot): string {
+    if (!slot.cif) return '';
+    const nama = this.cifNameMap().get(slot.cif);
+    return nama && nama !== slot.cif ? nama : '';
+  }
+
+  onSelectSlot(slotKode: string): void {
+    const slot = this.selectedLaciSlots().find((s) => s.kode === slotKode);
+    if (!slot || !this.isSlotSelectable(slot)) return;
+    this.form.controls.slotKode.setValue(slot.kode);
+    this.form.controls.slotKode.setErrors(null);
+    this.form.controls.slotKode.markAsDirty();
   }
 
   get jaminanArray() {
@@ -390,7 +440,10 @@ export class LoanFormComponent implements OnInit {
 
   onAlphabeticInput(controlName: 'namaKreditur' | 'namaCustomer', event: Event): void {
     const input = event.target as HTMLInputElement;
-    const sanitized = input.value.replace(/[^A-Za-z\s]+/g, '');
+    const sanitized =
+      controlName === 'namaCustomer'
+        ? input.value.replace(/[^A-Za-z0-9\s.,'\-/()&]+/g, '')
+        : input.value.replace(/[^A-Za-z\s]+/g, '');
     if (input.value !== sanitized) {
       input.value = sanitized;
       this.form.controls[controlName].setValue(sanitized);
@@ -399,7 +452,7 @@ export class LoanFormComponent implements OnInit {
 
   onJaminanNameInput(index: number, event: Event): void {
     const input = event.target as HTMLInputElement;
-    const sanitized = input.value.replace(/[^A-Za-z\s]+/g, '');
+    const sanitized = input.value.replace(/[^A-Za-z0-9\s.,'\-/()&]+/g, '');
     if (input.value !== sanitized) {
       input.value = sanitized;
       this.jaminanArray.at(index).get('nama')?.setValue(sanitized);
@@ -410,7 +463,7 @@ export class LoanFormComponent implements OnInit {
     this.jaminanArray.push(
       this.fb.group({
         jenis: ['SK 100', Validators.required],
-        nama: ['', [Validators.required, notBlankValidator, alphabeticOnlyValidator]],
+        nama: ['', [Validators.required, notBlankValidator, generalNameValidator]],
         nomor: ['', [Validators.required, notBlankValidator]],
         tanggalSk: [new Date(), [Validators.required, validDateValidator]],
         jenisBerkas: ['ASLI', Validators.required],

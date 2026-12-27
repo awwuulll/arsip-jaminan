@@ -22,6 +22,7 @@ import {
   EditJaminanSnapshot,
   EditLoanSnapshot,
   EditRequest,
+  EditRequestType,
 } from '../models';
 import { AuthService } from './auth.service';
 
@@ -32,6 +33,17 @@ export interface SubmitEditForApprovalInput {
   before: EditLoanSnapshot;
   after: EditLoanSnapshot;
   reason?: string;
+}
+
+export interface SubmitActionForApprovalInput {
+  requestType: Extract<EditRequestType, 'LUNAS' | 'HAPUS'>;
+  loanId: number;
+  cif: string;
+  numberLoan: string;
+  namaCustomer?: string;
+  slotKode?: string;
+  requestedByName: string;
+  reason: string;
 }
 
 function formatRupiah(amount: number): string {
@@ -257,6 +269,7 @@ export class EditRequestService {
 
         const record = stripUndefined({
           id,
+          requestType: 'EDIT' as const,
           loanId: input.loanId,
           cif: input.before.cif.slice(0, 80),
           numberLoan: input.before.numberLoan.slice(0, 80),
@@ -276,6 +289,7 @@ export class EditRequestService {
 
         return {
           id,
+          requestType: 'EDIT',
           loanId: input.loanId,
           cif: input.before.cif,
           numberLoan: input.before.numberLoan,
@@ -300,6 +314,92 @@ export class EditRequestService {
       await this.refreshPendingCount().catch(() => 0);
     }
     return created;
+  }
+
+  async submitActionForApproval(input: SubmitActionForApprovalInput): Promise<EditRequest> {
+    const uid = auth.currentUser?.uid;
+    const email = auth.currentUser?.email?.trim().toLowerCase();
+    if (!uid || !email) {
+      throw new Error('Pengguna pengaju tidak valid.');
+    }
+
+    const cleanReason = input.reason.trim().slice(0, 500);
+    if (!cleanReason) {
+      throw new Error('Alasan pengajuan wajib diisi.');
+    }
+
+    const existingForLoan = await this.getByLoan(input.loanId);
+    if (existingForLoan.some((r) => r.status === 'PENDING')) {
+      throw new Error('Berkas ini masih memiliki pengajuan yang menunggu persetujuan Admin.');
+    }
+
+    const summaryItem: EditChangeItem =
+      input.requestType === 'LUNAS'
+        ? {
+            label: 'Status Pinjaman',
+            before: input.slotKode ? `AKTIF (${input.slotKode})` : 'AKTIF',
+            after: input.slotKode ? `LUNAS (slot ${input.slotKode} dikosongkan)` : 'LUNAS',
+          }
+        : {
+            label: 'Tindakan Berkas',
+            before: input.slotKode ? `Tersimpan di ${input.slotKode}` : 'Tersimpan di arsip',
+            after: 'Hapus berkas dari arsip',
+          };
+
+    try {
+      const created = await runTransaction(db, async (tx) => {
+        const counters = await readCountersInTx(tx);
+        const id = counters.nextEditRequestId;
+        writeCountersInTx(tx, { ...counters, nextEditRequestId: id + 1 });
+
+        const record = stripUndefined({
+          id,
+          requestType: input.requestType,
+          loanId: input.loanId,
+          cif: input.cif.trim().slice(0, 80),
+          numberLoan: input.numberLoan.trim().slice(0, 80),
+          namaCustomer: input.namaCustomer?.trim().slice(0, 160),
+          requestedByUid: uid,
+          requestedBy: email,
+          requestedByName: (input.requestedByName.trim() || email).slice(0, 120),
+          reason: cleanReason,
+          status: 'PENDING' as const,
+          changes: [summaryItem],
+          createdAt: serverTimestamp(),
+        });
+
+        tx.set(editRequestDocRef(id), record);
+
+        return {
+          id,
+          requestType: input.requestType,
+          loanId: input.loanId,
+          cif: input.cif,
+          numberLoan: input.numberLoan,
+          namaCustomer: input.namaCustomer,
+          requestedByUid: uid,
+          requestedBy: email,
+          requestedByName: (input.requestedByName.trim() || email).slice(0, 120),
+          reason: cleanReason,
+          status: 'PENDING' as const,
+          changes: [summaryItem],
+          createdAt: new Date(),
+        };
+      });
+
+      if (this.authSvc.isAdmin()) {
+        await this.refreshPendingCount().catch(() => 0);
+      }
+      return created;
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('wajib diisi') || err.message.includes('menunggu persetujuan'))
+      ) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.CREATE, COLLECTIONS.editRequests);
+    }
   }
 
   async markApproved(id: number, adminUsername: string, adminNote?: string): Promise<void> {

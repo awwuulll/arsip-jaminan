@@ -49,7 +49,14 @@ export interface Slot {
   occupiedAt?: Date;
 }
 
-export type AuditAction = 'INPUT' | 'EDIT' | 'PINDAH_LACI' | 'LUNAS' | 'HAPUS';
+export type AuditAction =
+  | 'INPUT'
+  | 'EDIT'
+  | 'PINDAH_LACI'
+  | 'LUNAS'
+  | 'HAPUS'
+  | 'PINJAM'
+  | 'KEMBALI';
 
 export interface AuditLog {
   id?: number;
@@ -61,7 +68,31 @@ export interface AuditLog {
   reason?: string;
   actorUid?: string;
   actorEmail?: string;
+  actorName?: string;
   createdAt: Date;
+}
+
+export type BorrowStatus = 'DIPINJAM' | 'DIKEMBALIKAN';
+
+export interface BorrowRecord {
+  id?: number;
+  loanId: number;
+  numberLoan: string;
+  cif: string;
+  namaCustomer?: string;
+  slotKode?: string;
+  borrowerName: string;
+  borrowerUnit: string;
+  purpose: string;
+  borrowedAt: Date;
+  dueDate: string; // ISO date string
+  status: BorrowStatus;
+  returnedAt?: Date;
+  returnedByEmail?: string;
+  returnNote?: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdByName: string;
 }
 
 export type UserRole = 'ADMIN' | 'USER';
@@ -76,6 +107,7 @@ export interface AppUser {
   updatedAt?: Date;
 }
 
+export type EditRequestType = 'EDIT' | 'LUNAS' | 'HAPUS';
 export type EditRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED';
 
 export interface EditChangeItem {
@@ -107,6 +139,7 @@ export interface EditLoanSnapshot {
 
 export interface EditRequest {
   id?: number;
+  requestType?: EditRequestType;
   loanId: number;
   cif: string;
   numberLoan: string;

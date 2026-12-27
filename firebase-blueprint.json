@@ -66,6 +66,10 @@
           "type": "integer",
           "description": "ID numerik berikutnya untuk permintaan edit."
         },
+        "nextBorrowId": {
+          "type": "integer",
+          "description": "ID numerik berikutnya untuk pencatatan peminjaman berkas."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -322,7 +326,7 @@
         },
         "action": {
           "type": "string",
-          "enum": ["INPUT", "EDIT", "PINDAH_LACI", "LUNAS", "HAPUS"],
+          "enum": ["INPUT", "EDIT", "PINDAH_LACI", "LUNAS", "HAPUS", "PINJAM", "KEMBALI"],
           "description": "Jenis aksi arsip."
         },
         "loanId": {
@@ -362,6 +366,11 @@
           "maxLength": 200,
           "description": "Email pengguna pelaku aksi."
         },
+        "actorName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama tampilan petugas pelaku aksi."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -387,6 +396,11 @@
         "id": {
           "type": "integer",
           "description": "ID numerik permintaan edit."
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["EDIT", "LUNAS", "HAPUS"],
+          "description": "Jenis pengajuan persetujuan."
         },
         "loanId": {
           "type": "integer",
@@ -488,6 +502,46 @@
         "status",
         "createdAt"
       ]
+    },
+    "BorrowRecord": {
+      "title": "BorrowRecord",
+      "description": "Catatan peminjaman/keluar berkas fisik sementara beserta jatuh tempo pengembalian.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "loanId": { "type": "integer" },
+        "numberLoan": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cif": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "namaCustomer": { "type": "string", "maxLength": 160 },
+        "slotKode": { "type": "string", "maxLength": 80 },
+        "borrowerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "borrowerUnit": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "borrowedAt": { "type": "string", "format": "date-time" },
+        "dueDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["DIPINJAM", "DIKEMBALIKAN"] },
+        "returnedAt": { "type": "string", "format": "date-time" },
+        "returnedByEmail": { "type": "string", "maxLength": 200 },
+        "returnNote": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 200 },
+        "createdByName": { "type": "string", "maxLength": 120 }
+      },
+      "required": [
+        "id",
+        "loanId",
+        "numberLoan",
+        "cif",
+        "borrowerName",
+        "borrowerUnit",
+        "purpose",
+        "borrowedAt",
+        "dueDate",
+        "status",
+        "createdByUid",
+        "createdByEmail",
+        "createdByName"
+      ]
     }
   },
   "firestore": {
@@ -525,7 +579,11 @@
     },
     "/editRequests/{requestId}": {
       "schema": { "$ref": "#/entities/EditRequest" },
-      "description": "Antrean persetujuan edit dan pindah laci dari user biasa."
+      "description": "Antrean persetujuan edit, pindah laci, pelunasan, dan hapus dari user biasa."
+    },
+    "/borrowRecords/{borrowId}": {
+      "schema": { "$ref": "#/entities/BorrowRecord" },
+      "description": "Catatan peminjaman/pengembalian berkas fisik sementara."
     }
   }
 }

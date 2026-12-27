@@ -83,14 +83,16 @@ function normalizeJaminan(
   }));
 }
 
-function currentActor(): { actorUid: string; actorEmail: string } {
+function currentActor(): { actorUid: string; actorEmail: string; actorName: string } {
   const user = auth.currentUser;
   if (!user || !user.uid || !user.email) {
     throw new Error('Sesi pengguna tidak valid. Silakan login kembali.');
   }
+  const actorEmail = user.email.trim().toLowerCase();
   return {
     actorUid: user.uid,
-    actorEmail: user.email.trim().toLowerCase(),
+    actorEmail,
+    actorName: (user.displayName?.trim() || actorEmail).slice(0, 120),
   };
 }
 
@@ -174,7 +176,7 @@ export class LoanService {
 
     const jaminanList = normalizeJaminan(p.jaminan);
     const reason = p.reason?.trim().slice(0, 500) || undefined;
-    const { actorUid, actorEmail } = currentActor();
+    const { actorUid, actorEmail, actorName } = currentActor();
 
     const slotRef = doc(db, COLLECTIONS.slots, docKey(slotKode));
     const cifRef = doc(db, COLLECTIONS.cif, docKey(cif));
@@ -265,6 +267,7 @@ export class LoanService {
             reason,
             actorUid,
             actorEmail,
+            actorName,
             createdAt: serverTimestamp(),
           }),
         );
@@ -295,7 +298,7 @@ export class LoanService {
 
     const jaminanList = normalizeJaminan(p.jaminan);
     const reason = p.reason?.trim().slice(0, 500) || undefined;
-    const { actorUid, actorEmail } = currentActor();
+    const { actorUid, actorEmail, actorName } = currentActor();
 
     // Ambil daftar ID jaminan lama di luar transaksi (query tidak tersedia di Web SDK transaction)
     const oldJaminanSnap = await getDocs(
@@ -465,6 +468,7 @@ export class LoanService {
             reason,
             actorUid,
             actorEmail,
+            actorName,
             createdAt: serverTimestamp(),
           }),
         );
@@ -477,7 +481,7 @@ export class LoanService {
 
   async markLunas(loanId: number, reason?: string): Promise<void> {
     const cleanReason = reason?.trim().slice(0, 500) || undefined;
-    const { actorUid, actorEmail } = currentActor();
+    const { actorUid, actorEmail, actorName } = currentActor();
 
     try {
       await runTransaction(db, async (tx) => {
@@ -531,6 +535,7 @@ export class LoanService {
             reason: cleanReason,
             actorUid,
             actorEmail,
+            actorName,
             createdAt: serverTimestamp(),
           }),
         );
@@ -543,7 +548,7 @@ export class LoanService {
 
   async deleteLoan(loanId: number, reason?: string): Promise<void> {
     const cleanReason = reason?.trim().slice(0, 500) || undefined;
-    const { actorUid, actorEmail } = currentActor();
+    const { actorUid, actorEmail, actorName } = currentActor();
 
     const jaminanSnap = await getDocs(
       query(collection(db, COLLECTIONS.jaminan), where('loanId', '==', loanId), limit(200)),
@@ -599,6 +604,7 @@ export class LoanService {
             reason: cleanReason,
             actorUid,
             actorEmail,
+            actorName,
             createdAt: serverTimestamp(),
           }),
         );

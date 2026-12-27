@@ -90,11 +90,12 @@ service cloud.firestore {
 
     function isValidCounters(data) {
       return data.keys().hasAll(['nextLoanId', 'nextJaminanId', 'nextAuditLogId', 'nextEditRequestId', 'updatedAt']) &&
-        data.keys().hasOnly(['nextLoanId', 'nextJaminanId', 'nextAuditLogId', 'nextEditRequestId', 'updatedAt']) &&
+        data.keys().hasOnly(['nextLoanId', 'nextJaminanId', 'nextAuditLogId', 'nextEditRequestId', 'nextBorrowId', 'updatedAt']) &&
         data.nextLoanId is int && data.nextLoanId >= 1 &&
         data.nextJaminanId is int && data.nextJaminanId >= 1 &&
         data.nextAuditLogId is int && data.nextAuditLogId >= 1 &&
         data.nextEditRequestId is int && data.nextEditRequestId >= 1 &&
+        isOptionalInt(data, 'nextBorrowId') &&
         data.updatedAt is timestamp;
     }
 
@@ -182,10 +183,18 @@ service cloud.firestore {
           'id', 'action', 'numberLoan', 'cif', 'summary', 'actorUid', 'actorEmail', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'action', 'loanId', 'numberLoan', 'cif', 'summary', 'reason', 'actorUid', 'actorEmail', 'createdAt'
+          'id', 'action', 'loanId', 'numberLoan', 'cif', 'summary', 'reason', 'actorUid', 'actorEmail', 'actorName', 'createdAt'
         ]) &&
         data.id is int && data.id >= 1 &&
-        (data.action == 'INPUT' || data.action == 'EDIT' || data.action == 'PINDAH_LACI' || data.action == 'LUNAS' || data.action == 'HAPUS') &&
+        (
+          data.action == 'INPUT' ||
+          data.action == 'EDIT' ||
+          data.action == 'PINDAH_LACI' ||
+          data.action == 'LUNAS' ||
+          data.action == 'HAPUS' ||
+          data.action == 'PINJAM' ||
+          data.action == 'KEMBALI'
+        ) &&
         isOptionalInt(data, 'loanId') &&
         data.numberLoan is string && data.numberLoan.size() >= 1 && data.numberLoan.size() <= 80 &&
         data.cif is string && data.cif.size() >= 1 && data.cif.size() <= 80 &&
@@ -193,7 +202,40 @@ service cloud.firestore {
         isOptionalString(data, 'reason', 500) &&
         data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
         data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 200 &&
+        isOptionalString(data, 'actorName', 120) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidBorrowRecord(data) {
+      return data.keys().hasAll([
+          'id', 'loanId', 'numberLoan', 'cif', 'borrowerName', 'borrowerUnit',
+          'purpose', 'borrowedAt', 'dueDate', 'status',
+          'createdByUid', 'createdByEmail', 'createdByName'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'loanId', 'numberLoan', 'cif', 'namaCustomer', 'slotKode',
+          'borrowerName', 'borrowerUnit', 'purpose', 'borrowedAt', 'dueDate',
+          'status', 'returnedAt', 'returnedByEmail', 'returnNote',
+          'createdByUid', 'createdByEmail', 'createdByName'
+        ]) &&
+        data.id is int && data.id >= 1 &&
+        data.loanId is int && data.loanId >= 1 &&
+        data.numberLoan is string && data.numberLoan.size() >= 1 && data.numberLoan.size() <= 80 &&
+        data.cif is string && data.cif.size() >= 1 && data.cif.size() <= 80 &&
+        isOptionalString(data, 'namaCustomer', 160) &&
+        isOptionalString(data, 'slotKode', 80) &&
+        data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 160 &&
+        data.borrowerUnit is string && data.borrowerUnit.size() >= 1 && data.borrowerUnit.size() <= 120 &&
+        data.purpose is string && data.purpose.size() >= 1 && data.purpose.size() <= 500 &&
+        data.borrowedAt is timestamp &&
+        data.dueDate is string && data.dueDate.size() >= 1 && data.dueDate.size() <= 40 &&
+        (data.status == 'DIPINJAM' || data.status == 'DIKEMBALIKAN') &&
+        isOptionalTimestamp(data, 'returnedAt') &&
+        isOptionalString(data, 'returnedByEmail', 200) &&
+        isOptionalString(data, 'returnNote', 500) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdByEmail is string && data.createdByEmail.size() >= 1 && data.createdByEmail.size() <= 200 &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120;
     }
 
     function isValidEditRequest(data) {
@@ -203,12 +245,13 @@ service cloud.firestore {
           'reason', 'status', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'loanId', 'cif', 'numberLoan', 'namaCustomer',
+          'id', 'requestType', 'loanId', 'cif', 'numberLoan', 'namaCustomer',
           'requestedByUid', 'requestedBy', 'requestedByName',
           'reason', 'status', 'beforeSnapshot', 'afterPayload', 'changes',
           'adminNote', 'reviewedBy', 'reviewedAt', 'usedAt', 'createdAt'
         ]) &&
         data.id is int && data.id >= 1 &&
+        (!('requestType' in data) || data.requestType == 'EDIT' || data.requestType == 'LUNAS' || data.requestType == 'HAPUS') &&
         data.loanId is int && data.loanId >= 1 &&
         data.cif is string && data.cif.size() >= 1 && data.cif.size() <= 80 &&
         data.numberLoan is string && data.numberLoan.size() >= 1 && data.numberLoan.size() <= 80 &&
@@ -287,8 +330,9 @@ service cloud.firestore {
             incoming().nextJaminanId >= existing().nextJaminanId &&
             incoming().nextAuditLogId >= existing().nextAuditLogId &&
             incoming().nextEditRequestId >= existing().nextEditRequestId &&
+            (!('nextBorrowId' in existing()) || ('nextBorrowId' in incoming() && incoming().nextBorrowId >= existing().nextBorrowId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'nextLoanId', 'nextJaminanId', 'nextAuditLogId', 'nextEditRequestId', 'updatedAt'
+              'nextLoanId', 'nextJaminanId', 'nextAuditLogId', 'nextEditRequestId', 'nextBorrowId', 'updatedAt'
             ])
           )
         );
@@ -325,21 +369,11 @@ service cloud.firestore {
         (incoming().status == 'AKTIF' || isAdmin()) &&
         (incoming().createdAt == request.time || isAdmin());
       allow update: if isValidId(loanId) &&
-        isActiveUser() &&
+        isAdmin() &&
         isValidLoan(incoming()) &&
         incoming().id == existing().id &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          isAdmin() ||
-          (
-            // Action: Mark LUNAS (terminal for non-admin)
-            existing().status == 'AKTIF' &&
-            incoming().status == 'LUNAS' &&
-            incoming().updatedAt == request.time &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tanggalLunas', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(loanId) && isActiveUser();
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(loanId) && isAdmin();
     }
 
     // ---- Loan Number Uniqueness Lock ----
@@ -354,7 +388,7 @@ service cloud.firestore {
         isAdmin() &&
         isValidLoanNumberLock(incoming()) &&
         incoming().updatedAt == request.time;
-      allow delete: if isValidId(numberKey) && isActiveUser();
+      allow delete: if isValidId(numberKey) && isAdmin();
     }
 
     // ---- Jaminan ----
@@ -371,7 +405,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'loanId', 'jenis', 'nama', 'nomor', 'tanggalSk', 'jenisBerkas'
         ]);
-      allow delete: if isValidId(jaminanId) && isActiveUser();
+      allow delete: if isValidId(jaminanId) && isAdmin();
     }
 
     // ---- Slots ----
@@ -379,7 +413,7 @@ service cloud.firestore {
       allow get: if isValidId(slotId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(slotId) &&
-        isActiveUser() &&
+        isAdmin() &&
         isValidSlot(incoming());
       allow update: if isValidId(slotId) &&
         isActiveUser() &&
@@ -390,17 +424,13 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            // Action: Occupy slot
+            // Non-admin may only occupy an empty slot during new berkas input
+            existing().status == 'KOSONG' &&
             incoming().status == 'TERISI' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'loanId', 'cif', 'occupiedAt'])
-          ) ||
-          (
-            // Action: Free slot
-            incoming().status == 'KOSONG' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'loanId', 'cif', 'occupiedAt'])
           )
         );
-      allow delete: if isValidId(slotId) && isActiveUser() && existing().status == 'KOSONG';
+      allow delete: if isValidId(slotId) && isAdmin() && existing().status == 'KOSONG';
     }
 
     // ---- Audit Logs ----
@@ -439,6 +469,30 @@ service cloud.firestore {
         incoming().reviewedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt', 'adminNote']);
       allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // ---- Borrow Records (Temporary file check-out tracking) ----
+    match /borrowRecords/{borrowId} {
+      allow get: if isValidId(borrowId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(borrowId) &&
+        isActiveUser() &&
+        isValidBorrowRecord(incoming()) &&
+        incoming().status == 'DIPINJAM' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().borrowedAt == request.time;
+      allow update: if isValidId(borrowId) &&
+        isActiveUser() &&
+        isValidBorrowRecord(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().loanId == existing().loanId &&
+        existing().status == 'DIPINJAM' &&
+        incoming().status == 'DIKEMBALIKAN' &&
+        incoming().returnedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'returnedAt', 'returnedByEmail', 'returnNote'
+        ]);
+      allow delete: if isValidId(borrowId) && isAdmin();
     }
   }
 }

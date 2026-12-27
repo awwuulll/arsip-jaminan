@@ -34,10 +34,10 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
     <div class="page-shell approvals-page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Persetujuan Edit &amp; Pindah Laci</h1>
+          <h1 class="page-title">Persetujuan Admin</h1>
           <p class="page-subtitle">
-            Tinjau perbandingan <strong>sebelum dan sesudah</strong> perubahan yang diajukan user
-            biasa. Saat ditolak, catatan perbaikan wajib diisi.
+            Tinjau pengajuan <strong>edit, pindah laci, pelunasan, dan hapus berkas</strong> dari
+            staf. Saat ditolak, catatan perbaikan wajib diisi.
           </p>
         </div>
       </div>
@@ -75,6 +75,13 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
               <div class="req-head">
                 <div class="req-title-group">
                   <div class="req-top-row">
+                    <span
+                      class="type-pill"
+                      [class.type-lunas]="req.requestType === 'LUNAS'"
+                      [class.type-hapus]="req.requestType === 'HAPUS'"
+                    >
+                      {{ req.requestType === 'LUNAS' ? 'PELUNASAN' : req.requestType === 'HAPUS' ? 'HAPUS BERKAS' : 'EDIT / PINDAH' }}
+                    </span>
                     <button type="button" class="loan-link" (click)="openLoanPreview(req)">
                       {{ req.numberLoan }}
                     </button>
@@ -258,6 +265,22 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
         align-items: center;
         flex-wrap: wrap;
         gap: 8px;
+      }
+      .type-pill {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1e40af;
+      }
+      .type-pill.type-lunas {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .type-pill.type-hapus {
+        background: #fee2e2;
+        color: #991b1b;
       }
       .loan-link {
         font-size: 1rem;
@@ -488,16 +511,25 @@ export class ApprovalRequestsComponent implements OnInit {
   async approve(req: EditRequest): Promise<void> {
     const admin = this.auth.currentUser();
     if (!admin || !req.id || this.busy()) return;
+    const reqType = req.requestType ?? 'EDIT';
+    const actionLabel =
+      reqType === 'LUNAS'
+        ? 'Pelunasan'
+        : reqType === 'HAPUS'
+          ? 'Penghapusan Berkas'
+          : 'Perubahan';
+
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: `Setujui Perubahan ${req.numberLoan}`,
-            message: `Seluruh perubahan dari ${req.requestedByName} pada berkas CIF ${req.cif} akan langsung diterapkan ke data arsip.`,
+            title: `Setujui ${actionLabel} ${req.numberLoan}`,
+            message: `Pengajuan ${actionLabel.toLowerCase()} dari ${req.requestedByName} pada berkas CIF ${req.cif} akan langsung diterapkan ke data arsip.`,
             reasonLabel: 'Catatan admin (opsional)',
             reasonPlaceholder: 'Mis. Sudah diverifikasi sesuai berkas fisik',
             confirmLabel: 'Setujui & Terapkan',
+            tone: reqType === 'HAPUS' ? 'warn' : 'primary',
             icon: 'check_circle',
           },
         })
@@ -507,7 +539,11 @@ export class ApprovalRequestsComponent implements OnInit {
 
     this.busy.set(true);
     try {
-      if (req.afterPayload) {
+      if (reqType === 'LUNAS') {
+        await this.loanSvc.markLunas(req.loanId, req.reason);
+      } else if (reqType === 'HAPUS') {
+        await this.loanSvc.deleteLoan(req.loanId, req.reason);
+      } else if (req.afterPayload) {
         await this.loanSvc.updateLoan(req.loanId, {
           ...req.afterPayload,
           namaCustomer: req.afterPayload.namaCustomer || undefined,
@@ -515,11 +551,11 @@ export class ApprovalRequestsComponent implements OnInit {
       }
       await this.editReqSvc.markApproved(req.id, admin.username, result.reason);
       await this.refresh();
-      this.snack.open(`Perubahan ${req.numberLoan} disetujui dan telah diterapkan.`, 'OK', {
+      this.snack.open(`${actionLabel} ${req.numberLoan} disetujui dan telah diterapkan.`, 'OK', {
         duration: 3500,
       });
     } catch (err: unknown) {
-      this.snack.open(errorMessage(err, 'Gagal menerapkan perubahan.'), 'OK', { duration: 4500 });
+      this.snack.open(errorMessage(err, 'Gagal menerapkan pengajuan.'), 'OK', { duration: 4500 });
     } finally {
       this.busy.set(false);
     }
