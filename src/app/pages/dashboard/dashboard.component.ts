@@ -139,9 +139,9 @@ const REQ_LABELS: Record<EditRequestStatus, string> = {
               <mat-icon>admin_panel_settings</mat-icon>
             </span>
             <div>
-              <h2>Panel Super User (Admin)</h2>
+              <h2>Panel (Admin)</h2>
               <p>
-                {{ userCount() }} user biasa terdaftar · {{ pendingCount() }} permintaan edit
+                {{ userCount() }} user terdaftar · {{ pendingCount() }} permintaan edit
                 menunggu persetujuan.
               </p>
             </div>
