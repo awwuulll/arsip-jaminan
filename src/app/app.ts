@@ -50,15 +50,17 @@ export class AppComponent {
 
   readonly navItems: NavItem[] = [
     { link: '/dashboard', icon: 'dashboard', label: 'Dashboard' },
+    { link: '/cif', icon: 'groups', label: 'Nasabah (CIF)' },
     { link: '/loans', icon: 'description', label: 'Daftar Pinjaman' },
     { link: '/loans/new', icon: 'add_box', label: 'Input Berkas' },
-    { link: '/slots', icon: 'inventory_2', label: 'Lokasi Penyimpanan' },
+    { link: '/peminjaman', icon: 'assignment_return', label: 'Peminjaman' },
+    { link: '/slots', icon: 'inventory_2', label: 'Lokasi Laci' },
     { link: '/riwayat', icon: 'history', label: 'Riwayat Aktivitas' },
     { link: '/backup', icon: 'backup', label: 'Backup & Restore' },
   ];
 
   readonly adminNavItems: NavItem[] = [
-    { link: '/approvals', icon: 'fact_check', label: 'Persetujuan Edit', showBadge: true },
+    { link: '/approvals', icon: 'fact_check', label: 'Persetujuan', showBadge: true },
     { link: '/users', icon: 'manage_accounts', label: 'Kelola User' },
   ];
 

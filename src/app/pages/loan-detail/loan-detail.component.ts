@@ -9,12 +9,18 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import {
+  BorrowDialogComponent,
+  BorrowDialogData,
+  BorrowDialogResult,
+} from '../../components/borrow-dialog/borrow-dialog.component';
+import {
   ReasonDialogComponent,
   ReasonDialogResult,
 } from '../../components/reason-dialog/reason-dialog.component';
-import { AuditAction, AuditLog, EditRequest } from '../../models';
+import { AuditAction, AuditLog, BorrowRecord, EditRequest } from '../../models';
 import { AuditService } from '../../services/audit.service';
 import { AuthService } from '../../services/auth.service';
+import { BorrowService, isBorrowOverdue } from '../../services/borrow.service';
 import { EditRequestService } from '../../services/edit-request.service';
 import { LoanDetail, LoanService } from '../../services/loan.service';
 import { formatLaciLabel, resolveKabinet } from '../../services/slot.service';
@@ -26,6 +32,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   PINDAH_LACI: 'Pindah Laci',
   LUNAS: 'Pelunasan',
   HAPUS: 'Hapus Berkas',
+  PINJAM: 'Peminjaman',
+  KEMBALI: 'Pengembalian',
 };
 
 @Component({
@@ -155,19 +163,49 @@ const ACTION_LABELS: Record<AuditAction, string> = {
                   Menunggu Approval
                 </button>
               }
-              @if (d.loan.status === 'AKTIF') {
-                <button matButton="tonal" type="button" (click)="markLunas(d)">
-                  <mat-icon>task_alt</mat-icon>
-                  Tandai Lunas
+              @if (d.loan.status === 'AKTIF' && !activeBorrow()) {
+                <button matButton="outlined" type="button" (click)="borrowFile(d)">
+                  <mat-icon>assignment_return</mat-icon>
+                  Pinjamkan Berkas
                 </button>
               }
-              <button matButton="outlined" type="button" class="delete-btn" (click)="hapus(d)">
-                <mat-icon>delete</mat-icon>
-                Hapus
-              </button>
+              @if (d.loan.status === 'AKTIF' && canSubmitAction()) {
+                <button matButton="tonal" type="button" (click)="markLunas(d)">
+                  <mat-icon>task_alt</mat-icon>
+                  {{ auth.isAdmin() ? 'Tandai Lunas' : 'Ajukan Lunas' }}
+                </button>
+              }
+              @if (canSubmitAction()) {
+                <button matButton="outlined" type="button" class="delete-btn" (click)="hapus(d)">
+                  <mat-icon>delete</mat-icon>
+                  {{ auth.isAdmin() ? 'Hapus' : 'Ajukan Hapus' }}
+                </button>
+              }
             </div>
           </div>
         </section>
+
+        @if (activeBorrow(); as br) {
+          <div class="m3-callout borrow-banner no-print" [class.error]="isOverdue(br)">
+            <div class="m3-callout-body">
+              <mat-icon>{{ isOverdue(br) ? 'warning' : 'assignment_return' }}</mat-icon>
+              <span>
+                Berkas sedang <strong>dipinjam oleh {{ br.borrowerName }}</strong>
+                ({{ br.borrowerUnit }}) · Jatuh tempo
+                <strong>{{ br.dueDate | date: 'dd MMM yyyy' }}</strong>
+                @if (isOverdue(br)) {
+                  — <strong>LEWAT JATUH TEMPO</strong>
+                }
+                <br />
+                <small>Keperluan: {{ br.purpose }}</small>
+              </span>
+            </div>
+            <button matButton="filled" type="button" (click)="returnFile(br)">
+              <mat-icon>assignment_turned_in</mat-icon>
+              Catat Pengembalian
+            </button>
+          </div>
+        }
 
         @if (!auth.isAdmin() && editRequest(); as req) {
           @if (req.status === 'PENDING') {
@@ -177,8 +215,16 @@ const ACTION_LABELS: Record<AuditAction, string> = {
                 <div class="m3-callout-body">
                   <mat-icon>hourglass_top</mat-icon>
                   <span>
-                    Perubahan Anda sedang <strong>menunggu persetujuan Admin</strong>. Data berkas
-                    akan diperbarui otomatis setelah disetujui.
+                    @if (req.requestType === 'LUNAS') {
+                      Pengajuan <strong>Pelunasan</strong> Anda sedang
+                      <strong>menunggu persetujuan Admin</strong>.
+                    } @else if (req.requestType === 'HAPUS') {
+                      Pengajuan <strong>Hapus Berkas</strong> Anda sedang
+                      <strong>menunggu persetujuan Admin</strong>.
+                    } @else {
+                      Perubahan Anda sedang <strong>menunggu persetujuan Admin</strong>. Data berkas
+                      akan diperbarui otomatis setelah disetujui.
+                    }
                   </span>
                 </div>
                 @if (req.changes && req.changes.length > 0) {
@@ -398,6 +444,14 @@ const ACTION_LABELS: Record<AuditAction, string> = {
                     <small class="muted-text">{{ log.createdAt | date: 'dd MMM yyyy HH:mm' }}</small>
                   </div>
                   <p class="audit-summary">{{ log.summary }}</p>
+                  @if (log.actorName || log.actorEmail) {
+                    <p class="audit-reason">
+                      Petugas: {{ log.actorName || log.actorEmail }}
+                      @if (log.actorName && log.actorEmail && log.actorName !== log.actorEmail) {
+                        ({{ log.actorEmail }})
+                      }
+                    </p>
+                  }
                   @if (log.reason) {
                     <p class="audit-reason">Catatan: {{ log.reason }}</p>
                   }
@@ -648,6 +702,17 @@ const ACTION_LABELS: Record<AuditAction, string> = {
         padding-left: 18px;
         font-size: 12px;
       }
+      .borrow-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+        background: #eef2ff;
+        border-color: #c7d2fe;
+        color: #312e81;
+      }
       @media (max-width: 767.98px) {
         .hero-actions,
         .hero-plafon {
@@ -662,6 +727,7 @@ export class LoanDetailComponent implements OnInit {
   private router = inject(Router);
   private loanSvc = inject(LoanService);
   private auditSvc = inject(AuditService);
+  private borrowSvc = inject(BorrowService);
   readonly auth = inject(AuthService);
   private editReqSvc = inject(EditRequestService);
   private dialog = inject(MatDialog);
@@ -669,6 +735,7 @@ export class LoanDetailComponent implements OnInit {
 
   detail = signal<LoanDetail | null>(null);
   logs = signal<AuditLog[]>([]);
+  activeBorrow = signal<BorrowRecord | null>(null);
   editRequest = signal<EditRequest | null>(null);
   error = signal<string | null>(null);
   loading = signal(true);
@@ -676,6 +743,14 @@ export class LoanDetailComponent implements OnInit {
 
   canEditDirectly(): boolean {
     return this.auth.isAdmin() || this.editRequest()?.status !== 'PENDING';
+  }
+
+  canSubmitAction(): boolean {
+    return this.auth.isAdmin() || this.editRequest()?.status !== 'PENDING';
+  }
+
+  isOverdue(rec: BorrowRecord): boolean {
+    return isBorrowOverdue(rec);
   }
 
   ngOnInit(): void {
@@ -705,22 +780,99 @@ export class LoanDetailComponent implements OnInit {
     window.print();
   }
 
+  async borrowFile(d: LoanDetail): Promise<void> {
+    if (!d.loan.id) return;
+    const res = await firstValueFrom(
+      this.dialog
+        .open<BorrowDialogComponent, BorrowDialogData, BorrowDialogResult>(BorrowDialogComponent, {
+          width: '500px',
+          maxWidth: '95vw',
+          data: {
+            numberLoan: d.loan.numberLoan,
+            cif: d.loan.cif,
+            namaCustomer: d.cif?.nama,
+            slotKode: d.loan.slotKode,
+          },
+        })
+        .afterClosed(),
+    );
+    if (!res) return;
+
+    try {
+      await this.borrowSvc.borrowLoan({
+        loanId: d.loan.id,
+        numberLoan: d.loan.numberLoan,
+        cif: d.loan.cif,
+        namaCustomer: d.cif?.nama,
+        slotKode: d.loan.slotKode,
+        borrowerName: res.borrowerName,
+        borrowerUnit: res.borrowerUnit,
+        purpose: res.purpose,
+        dueDate: res.dueDate,
+        createdByName: this.auth.currentUser()?.displayName,
+      });
+      this.snack.open(`Peminjaman berkas ${d.loan.numberLoan} berhasil dicatat.`, 'OK', {
+        duration: 3500,
+      });
+      await this.load(d.loan.id);
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal mencatat peminjaman berkas.'), 'OK', {
+        duration: 4500,
+      });
+    }
+  }
+
+  async returnFile(br: BorrowRecord): Promise<void> {
+    if (!br.id) return;
+    const res = await firstValueFrom(
+      this.dialog
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
+          data: {
+            title: 'Catat Pengembalian Berkas',
+            message: `Pastikan berkas ${br.numberLoan} dari ${br.borrowerName} sudah kembali lengkap.`,
+            reasonLabel: 'Catatan pengembalian (opsional)',
+            reasonPlaceholder: 'Mis. Berkas lengkap dan tersimpan kembali',
+            confirmLabel: 'Konfirmasi Kembali',
+            icon: 'assignment_turned_in',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!res?.confirmed) return;
+
+    try {
+      await this.borrowSvc.returnLoan({ borrowId: br.id, returnNote: res.reason });
+      this.snack.open('Pengembalian berkas berhasil dicatat.', 'OK', { duration: 3000 });
+      await this.load(br.loanId);
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal mencatat pengembalian berkas.'), 'OK', {
+        duration: 4500,
+      });
+    }
+  }
+
   async markLunas(d: LoanDetail): Promise<void> {
     if (!d.loan.id) return;
+    const isAdmin = this.auth.isAdmin();
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: 'Tandai Pinjaman Lunas',
-            message: 'Pinjaman akan ditandai LUNAS dan slot penyimpanan akan dikosongkan kembali.',
+            title: isAdmin ? 'Tandai Pinjaman Lunas' : 'Ajukan Pelunasan Berkas',
+            message: isAdmin
+              ? 'Pinjaman akan ditandai LUNAS dan slot penyimpanan akan dikosongkan kembali.'
+              : 'Pengajuan pelunasan akan dikirim ke Admin untuk disetujui sebelum slot dikosongkan.',
             details: [
               `No. Pinjaman: ${d.loan.numberLoan}`,
               ...(d.loan.slotKode ? [`Slot ${d.loan.slotKode} akan dilepas`] : []),
             ],
+            reasonLabel: isAdmin ? 'Alasan pelunasan (opsional)' : 'Alasan pelunasan (wajib)',
             reasonPlaceholder: 'Mis. Pelunasan normal / dipercepat',
-            confirmLabel: 'Tandai Lunas',
+            confirmLabel: isAdmin ? 'Tandai Lunas' : 'Kirim ke Admin',
             icon: 'task_alt',
+            required: !isAdmin,
           },
         })
         .afterClosed(),
@@ -728,8 +880,24 @@ export class LoanDetailComponent implements OnInit {
     if (!result?.confirmed) return;
 
     try {
-      await this.loanSvc.markLunas(d.loan.id, result.reason);
-      this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
+      if (isAdmin) {
+        await this.loanSvc.markLunas(d.loan.id, result.reason);
+        this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
+      } else {
+        await this.editReqSvc.submitActionForApproval({
+          requestType: 'LUNAS',
+          loanId: d.loan.id,
+          cif: d.loan.cif,
+          numberLoan: d.loan.numberLoan,
+          namaCustomer: d.cif?.nama,
+          slotKode: d.loan.slotKode,
+          requestedByName: this.auth.currentUser()?.displayName ?? '',
+          reason: result.reason ?? '',
+        });
+        this.snack.open('Pengajuan pelunasan dikirim ke Admin untuk persetujuan.', 'OK', {
+          duration: 4500,
+        });
+      }
       await this.load(d.loan.id);
     } catch (err: unknown) {
       this.snack.open(errorMessage(err), 'OK', { duration: 4000 });
@@ -738,25 +906,29 @@ export class LoanDetailComponent implements OnInit {
 
   async hapus(d: LoanDetail): Promise<void> {
     if (!d.loan.id) return;
+    const isAdmin = this.auth.isAdmin();
     const isActive = d.loan.status === 'AKTIF' && !!d.loan.slotKode;
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: 'Hapus Berkas Pinjaman',
-            message:
-              'Berkas pinjaman dan seluruh dokumen jaminannya akan dihapus secara permanen dari arsip.',
+            title: isAdmin ? 'Hapus Berkas Pinjaman' : 'Ajukan Hapus Berkas',
+            message: isAdmin
+              ? 'Berkas pinjaman dan seluruh dokumen jaminannya akan dihapus secara permanen dari arsip.'
+              : 'Pengajuan penghapusan berkas akan dikirim ke Admin untuk ditinjau dan disetujui.',
             details: [
               `No. Pinjaman: ${d.loan.numberLoan}`,
               ...(isActive
                 ? [`Slot ${d.loan.slotKode} akan dikosongkan dan ruang di laci kembali tersedia`]
                 : []),
             ],
+            reasonLabel: isAdmin ? 'Alasan penghapusan (opsional)' : 'Alasan penghapusan (wajib)',
             reasonPlaceholder: 'Mis. Duplikat input atau berkas batal',
-            confirmLabel: 'Hapus Berkas',
+            confirmLabel: isAdmin ? 'Hapus Berkas' : 'Kirim ke Admin',
             tone: 'warn',
             icon: 'delete',
+            required: !isAdmin,
           },
         })
         .afterClosed(),
@@ -764,13 +936,30 @@ export class LoanDetailComponent implements OnInit {
     if (!result?.confirmed) return;
 
     try {
-      await this.loanSvc.deleteLoan(d.loan.id, result.reason);
-      this.snack.open(
-        isActive ? 'Berkas dihapus. Ruang di laci kembali tersedia.' : 'Berkas berhasil dihapus.',
-        'OK',
-        { duration: 3000 },
-      );
-      await this.router.navigate(['/loans']);
+      if (isAdmin) {
+        await this.loanSvc.deleteLoan(d.loan.id, result.reason);
+        this.snack.open(
+          isActive ? 'Berkas dihapus. Ruang di laci kembali tersedia.' : 'Berkas berhasil dihapus.',
+          'OK',
+          { duration: 3000 },
+        );
+        await this.router.navigate(['/loans']);
+      } else {
+        await this.editReqSvc.submitActionForApproval({
+          requestType: 'HAPUS',
+          loanId: d.loan.id,
+          cif: d.loan.cif,
+          numberLoan: d.loan.numberLoan,
+          namaCustomer: d.cif?.nama,
+          slotKode: d.loan.slotKode,
+          requestedByName: this.auth.currentUser()?.displayName ?? '',
+          reason: result.reason ?? '',
+        });
+        this.snack.open('Pengajuan penghapusan berkas dikirim ke Admin untuk persetujuan.', 'OK', {
+          duration: 4500,
+        });
+        await this.load(d.loan.id);
+      }
     } catch (err: unknown) {
       this.snack.open(errorMessage(err), 'OK', { duration: 4000 });
     }
@@ -781,9 +970,10 @@ export class LoanDetailComponent implements OnInit {
     this.error.set(null);
     try {
       const user = this.auth.currentUser();
-      const [detail, auditLogs, req] = await Promise.all([
+      const [detail, auditLogs, borrows, req] = await Promise.all([
         this.loanSvc.getDetail(id),
         this.auditSvc.getByLoan(id).catch(() => []),
+        this.borrowSvc.getByLoan(id).catch(() => []),
         user && user.role !== 'ADMIN'
           ? this.editReqSvc
               .getPendingForLoan(id)
@@ -793,10 +983,12 @@ export class LoanDetailComponent implements OnInit {
       ]);
       this.detail.set(detail);
       this.logs.set(auditLogs);
+      this.activeBorrow.set(borrows.find((b) => b.status === 'DIPINJAM') ?? null);
       this.editRequest.set(req);
     } catch (error: unknown) {
       this.detail.set(null);
       this.logs.set([]);
+      this.activeBorrow.set(null);
       this.editRequest.set(null);
       this.error.set(errorMessage(error, 'Gagal memuat detail pinjaman.'));
     } finally {

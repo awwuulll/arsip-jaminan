@@ -127,8 +127,8 @@
             />
             @if (form.controls.namaCustomer.hasError('required')) {
               <mat-error>Nama customer wajib diisi</mat-error>
-            } @else if (form.controls.namaCustomer.hasError('alphabeticOnly')) {
-              <mat-error>Nama customer hanya boleh berisi huruf</mat-error>
+            } @else if (form.controls.namaCustomer.hasError('generalName')) {
+              <mat-error>Gunakan huruf, angka, atau tanda baca umum (.,'-/()&)</mat-error>
             }
           </mat-form-field>
         </div>
@@ -295,10 +295,10 @@
               </mat-select>
               @if (selectedLaciSummary(); as sel) {
                 <mat-hint>
-                  @if (isEditMode() && sel.laci === originalLaci()) {
+                  @if (isEditMode() && sel.laci === originalLaci() && form.controls.slotKode.value === originalSlotKode()) {
                     Tetap di posisi saat ini: <strong>{{ form.controls.slotKode.value }}</strong>
                   } @else {
-                    Otomatis disimpan di posisi <strong>{{ form.controls.slotKode.value }}</strong>
+                    Posisi dipilih: <strong>{{ form.controls.slotKode.value }}</strong>
                     ({{ sel.occupiedCount }}/{{ sel.capacity }} terisi, sisa {{ sel.emptyCount }})
                   }
                 </mat-hint>
@@ -315,6 +315,112 @@
           </div>
         }
       </div>
+
+      @if (!(isEditMode() && editingStatus() === 'LUNAS') && selectedLaciSummary(); as sel) {
+        <div class="slot-picker-panel">
+          <div class="slot-picker-head">
+            <div class="v2-field slot-select-wrap">
+              <label class="v2-label" for="select-posisi-slot">
+                Posisi Slot (Daftar Posisi) <span class="star">*</span>
+              </label>
+              <mat-form-field class="v2-mat-field" appearance="outline">
+                <mat-select
+                  id="select-posisi-slot"
+                  placeholder="Pilih posisi slot"
+                  [value]="form.controls.slotKode.value"
+                  (selectionChange)="onSelectSlot($event.value)"
+                >
+                  @for (slot of selectedLaciSlots(); track slot.kode) {
+                    <mat-option [value]="slot.kode" [disabled]="!isSlotSelectable(slot)">
+                      {{ slot.kode }}
+                      @if (isSlotCurrent(slot)) {
+                        — Posisi saat ini
+                      } @else if (slot.status === 'KOSONG') {
+                        — Kosong
+                      } @else {
+                        — Terisi
+                        @if (slot.cif) {
+                          ({{ slot.cif }}{{ getSlotCustomerName(slot) ? ' · ' + getSlotCustomerName(slot) : '' }})
+                        }
+                      }
+                    </mat-option>
+                  }
+                </mat-select>
+              </mat-form-field>
+            </div>
+
+            <div class="slot-picker-meta">
+              <span class="slot-laci-badge">{{ sel.laci }}</span>
+              <span class="slot-laci-info">
+                {{ sel.occupiedCount }}/{{ sel.capacity }} terisi · sisa {{ sel.emptyCount }}
+              </span>
+              <button type="button" class="slot-toggle-btn" (click)="toggleSlotGrid()">
+                <mat-icon>{{ showSlotGrid() ? 'expand_less' : 'expand_more' }}</mat-icon>
+                <span>{{ showSlotGrid() ? 'Sembunyikan daftar posisi' : 'Tampilkan daftar posisi' }}</span>
+              </button>
+            </div>
+          </div>
+
+          @if (showSlotGrid()) {
+            <div class="slot-legend">
+              <span class="legend-item"><i class="dot dot-selected"></i> Dipilih</span>
+              <span class="legend-item"><i class="dot dot-empty"></i> Kosong</span>
+              <span class="legend-item"><i class="dot dot-occupied"></i> Terisi</span>
+            </div>
+
+            <div class="slot-grid" role="listbox" [attr.aria-label]="'Daftar posisi ' + sel.label">
+              @for (slot of selectedLaciSlots(); track slot.kode) {
+                <button
+                  type="button"
+                  role="option"
+                  class="slot-tile"
+                  [class.occupied]="slot.status === 'TERISI' && !isSlotCurrent(slot)"
+                  [class.current]="isSlotCurrent(slot)"
+                  [class.selected]="form.controls.slotKode.value === slot.kode"
+                  [attr.aria-selected]="form.controls.slotKode.value === slot.kode"
+                  [disabled]="!isSlotSelectable(slot)"
+                  [matTooltip]="
+                    isSlotCurrent(slot)
+                      ? slot.kode + ' (posisi saat ini)'
+                      : slot.status === 'TERISI'
+                        ? 'Terisi' + (slot.cif ? ' oleh CIF ' + slot.cif : '') + (getSlotCustomerName(slot) ? ' — ' + getSlotCustomerName(slot) : '')
+                        : 'Pilih posisi ' + slot.kode
+                  "
+                  (click)="onSelectSlot(slot.kode)"
+                >
+                  <div class="slot-tile-top">
+                    <span class="slot-tile-code">{{ slot.kode }}</span>
+                    <mat-icon>
+                      @if (form.controls.slotKode.value === slot.kode) {
+                        check_circle
+                      } @else if (slot.status === 'TERISI' && !isSlotCurrent(slot)) {
+                        folder
+                      } @else {
+                        add
+                      }
+                    </mat-icon>
+                  </div>
+
+                  @if (slot.status === 'TERISI' && !isSlotCurrent(slot)) {
+                    <span class="slot-tile-sub">{{ slot.cif || 'Terisi' }}</span>
+                    @if (getSlotCustomerName(slot); as custName) {
+                      <span class="slot-tile-name">{{ custName }}</span>
+                    }
+                  } @else if (isSlotCurrent(slot)) {
+                    <span class="slot-tile-state">
+                      {{ form.controls.slotKode.value === slot.kode ? 'Dipilih (Saat ini)' : 'Posisi saat ini' }}
+                    </span>
+                  } @else {
+                    <span class="slot-tile-state">
+                      {{ form.controls.slotKode.value === slot.kode ? 'Dipilih' : 'Kosong' }}
+                    </span>
+                  }
+                </button>
+              }
+            </div>
+          }
+        </div>
+      }
 
       @if (isEditMode()) {
         <div class="v2-field">
@@ -390,8 +496,8 @@
                   />
                   @if (ctrl.get('nama')?.hasError('required')) {
                     <mat-error>Nama jaminan wajib diisi</mat-error>
-                  } @else if (ctrl.get('nama')?.hasError('alphabeticOnly')) {
-                    <mat-error>Nama jaminan hanya boleh berisi huruf</mat-error>
+                  } @else if (ctrl.get('nama')?.hasError('generalName')) {
+                    <mat-error>Gunakan huruf, angka, atau tanda baca umum (.,'-/()&)</mat-error>
                   }
                 </mat-form-field>
               </div>

@@ -16,13 +16,19 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatSort, MatSortModule } from '@angular/material/sort';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatNativeDateModule, provideNativeDateAdapter } from '@angular/material/core';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import {
   ReasonDialogComponent,
   ReasonDialogResult,
 } from '../../components/reason-dialog/reason-dialog.component';
 import { Jaminan, JenisJaminan, Loan, StatusLoan } from '../../models';
+import { AuthService } from '../../services/auth.service';
+import { BorrowService } from '../../services/borrow.service';
 import { CifService } from '../../services/cif.service';
+import { EditRequestService } from '../../services/edit-request.service';
 import { LoanService } from '../../services/loan.service';
+import { LaciSummary, SlotService, buildLaciSummaries } from '../../services/slot.service';
 import { downloadCsv } from '../../utils/csv';
 import { errorMessage } from '../../utils/error-message';
 import { IndonesianPaginatorIntl } from '../../utils/paginator-intl';
@@ -32,6 +38,8 @@ type JenisFilter = 'SEMUA' | JenisJaminan;
 
 interface LoanRow extends Loan {
   namaCustomer: string;
+  laciKode: string;
+  isBorrowed: boolean;
   jaminanList: Jaminan[];
   jaminanSummary: string;
   jaminanSearchText: string;
@@ -40,6 +48,7 @@ interface LoanRow extends Loan {
 @Component({
   selector: 'app-loan-list',
   providers: [
+    provideNativeDateAdapter(),
     { provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { appearance: 'outline' } },
     { provide: MatPaginatorIntl, useClass: IndonesianPaginatorIntl },
   ],
@@ -52,10 +61,12 @@ interface LoanRow extends Loan {
     MatPaginatorModule,
     MatButtonModule,
     MatChipsModule,
+    MatDatepickerModule,
     MatDialogModule,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
+    MatNativeDateModule,
     MatProgressBarModule,
     MatSelectModule,
     MatSnackBarModule,
@@ -120,6 +131,46 @@ interface LoanRow extends Loan {
             }
           </mat-select>
         </mat-form-field>
+
+        <mat-form-field class="jenis-field" subscriptSizing="dynamic">
+          <mat-label>Kabinet / Laci</mat-label>
+          <mat-select [ngModel]="laciFilter()" (ngModelChange)="onLaciChange($event)">
+            <mat-option value="SEMUA">Semua Laci</mat-option>
+            @for (laci of laciOptions(); track laci.laci) {
+              <mat-option [value]="laci.laci">
+                {{ laci.kabinet === 'Lainnya' ? laci.label : laci.kabinet + ' · ' + laci.label }}
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field class="date-field" subscriptSizing="dynamic">
+          <mat-label>Dari Tanggal</mat-label>
+          <input
+            matInput
+            [matDatepicker]="dpFrom"
+            [ngModel]="dateFrom()"
+            (ngModelChange)="onDateFromChange($event)"
+          />
+          <mat-datepicker-toggle matIconSuffix [for]="dpFrom" />
+          <mat-datepicker #dpFrom />
+        </mat-form-field>
+
+        <mat-form-field class="date-field" subscriptSizing="dynamic">
+          <mat-label>Sampai Tanggal</mat-label>
+          <input
+            matInput
+            [matDatepicker]="dpTo"
+            [ngModel]="dateTo()"
+            (ngModelChange)="onDateToChange($event)"
+          />
+          <mat-datepicker-toggle matIconSuffix [for]="dpTo" />
+          <mat-datepicker #dpTo />
+        </mat-form-field>
+
+        @if (hasExtraFilters()) {
+          <button matButton="text" type="button" (click)="resetFilters()">Reset Filter</button>
+        }
 
         <mat-chip-listbox
           aria-label="Filter status pinjaman"
@@ -214,9 +265,14 @@ interface LoanRow extends Loan {
               <ng-container matColumnDef="status">
                 <th mat-header-cell *matHeaderCellDef mat-sort-header>Status</th>
                 <td mat-cell *matCellDef="let l">
-                  <span class="status-badge" [class.neutral]="l.status === 'LUNAS'">
-                    {{ l.status }}
-                  </span>
+                  <div class="status-stack">
+                    <span class="status-badge" [class.neutral]="l.status === 'LUNAS'">
+                      {{ l.status }}
+                    </span>
+                    @if (l.isBorrowed) {
+                      <span class="status-badge borrowed-chip">DIPINJAM</span>
+                    }
+                  </div>
                 </td>
               </ng-container>
 
@@ -235,14 +291,14 @@ interface LoanRow extends Loan {
                     </a>
                     @if (l.status === 'AKTIF') {
                       <button matButton="tonal" type="button" (click)="lunas(l)">
-                        Tandai Lunas
+                        {{ auth.isAdmin() ? 'Tandai Lunas' : 'Ajukan Lunas' }}
                       </button>
                     }
                     <button
                       matIconButton
                       type="button"
-                      aria-label="Hapus berkas"
-                      matTooltip="Hapus berkas"
+                      [attr.aria-label]="auth.isAdmin() ? 'Hapus berkas' : 'Ajukan hapus berkas'"
+                      [matTooltip]="auth.isAdmin() ? 'Hapus berkas' : 'Ajukan hapus berkas ke Admin'"
                       class="delete-btn"
                       (click)="hapus(l)"
                     >
@@ -288,6 +344,18 @@ interface LoanRow extends Loan {
       }
       .jenis-field {
         flex: 0 1 190px;
+      }
+      .date-field {
+        flex: 0 1 165px;
+      }
+      .status-stack {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .borrowed-chip {
+        background: #e0e7ff;
+        color: #3730a3;
       }
       .loading-card {
         overflow: hidden;
@@ -339,6 +407,10 @@ interface LoanRow extends Loan {
 export class LoanListComponent implements OnInit {
   private loanSvc = inject(LoanService);
   private cifSvc = inject(CifService);
+  private slotSvc = inject(SlotService);
+  private borrowSvc = inject(BorrowService);
+  private editReqSvc = inject(EditRequestService);
+  readonly auth = inject(AuthService);
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
   private route = inject(ActivatedRoute);
@@ -346,14 +418,26 @@ export class LoanListComponent implements OnInit {
   readonly jenisJaminanList: JenisJaminan[] = ['SK 100', 'SK 80', 'SK Aktif', 'SK Taspen'];
 
   loans = signal<LoanRow[]>([]);
+  laciOptions = signal<LaciSummary[]>([]);
   loading = signal(true);
   searchQuery = signal('');
   statusFilter = signal<StatusFilter>('SEMUA');
   jenisFilter = signal<JenisFilter>('SEMUA');
+  laciFilter = signal<string>('SEMUA');
+  dateFrom = signal<Date | null>(null);
+  dateTo = signal<Date | null>(null);
   filteredCount = signal(0);
 
   activeCount = computed(() => this.loans().filter((l) => l.status === 'AKTIF').length);
   settledCount = computed(() => this.loans().filter((l) => l.status === 'LUNAS').length);
+  hasExtraFilters = computed(
+    () =>
+      this.laciFilter() !== 'SEMUA' ||
+      this.jenisFilter() !== 'SEMUA' ||
+      !!this.dateFrom() ||
+      !!this.dateTo() ||
+      !!this.searchQuery().trim(),
+  );
 
   cols = ['cif', 'numberLoan', 'namaKreditur', 'plafon', 'slotKode', 'status', 'aksi'];
   readonly dataSource = new MatTableDataSource<LoanRow>([]);
@@ -372,13 +456,23 @@ export class LoanListComponent implements OnInit {
 
   constructor() {
     this.dataSource.filterPredicate = (row, filterJson) => {
-      const { q, status, jenis } = JSON.parse(filterJson) as {
+      const { q, status, jenis, laci, fromMs, toMs } = JSON.parse(filterJson) as {
         q: string;
         status: StatusFilter;
         jenis: JenisFilter;
+        laci: string;
+        fromMs: number | null;
+        toMs: number | null;
       };
       if (status !== 'SEMUA' && row.status !== status) return false;
       if (jenis !== 'SEMUA' && !row.jaminanList.some((j) => j.jenis === jenis)) return false;
+      if (laci !== 'SEMUA' && row.laciKode !== laci) return false;
+      if (fromMs !== null || toMs !== null) {
+        const d = new Date(row.tanggalPerjanjianKredit).getTime();
+        if (Number.isNaN(d)) return false;
+        if (fromMs !== null && d < fromMs) return false;
+        if (toMs !== null && d > toMs) return false;
+      }
       if (!q) return true;
       const haystack = [
         row.cif,
@@ -428,12 +522,18 @@ export class LoanListComponent implements OnInit {
   async refresh() {
     this.loading.set(true);
     try {
-      const [loans, cifs, allJaminan] = await Promise.all([
+      const [loans, cifs, allJaminan, slots, activeBorrows] = await Promise.all([
         this.loanSvc.getAll(),
         this.cifSvc.getAll(),
         this.loanSvc.getAllJaminan?.() ?? Promise.resolve([]),
+        this.slotSvc.getAll().catch(() => []),
+        this.borrowSvc.getActive().catch(() => []),
       ]);
       const cifMap = new Map(cifs.map((c) => [c.cif, c.nama]));
+      const slotLaciMap = new Map(slots.map((s) => [s.kode, s.laci]));
+      const borrowedSet = new Set(activeBorrows.map((b) => b.loanId));
+      this.laciOptions.set(buildLaciSummaries(slots));
+
       const jaminanByLoan = new Map<number, Jaminan[]>();
       for (const j of allJaminan) {
         const list = jaminanByLoan.get(j.loanId);
@@ -448,6 +548,8 @@ export class LoanListComponent implements OnInit {
           return {
             ...loan,
             namaCustomer: cifMap.get(loan.cif) ?? loan.cif,
+            laciKode: loan.slotKode ? (slotLaciMap.get(loan.slotKode) ?? '') : '',
+            isBorrowed: loan.id ? borrowedSet.has(loan.id) : false,
             jaminanList: jList,
             jaminanSummary: jList
               .map((j) => `${j.jenis} ${j.nomor} (${j.jenisBerkas})`)
@@ -484,10 +586,28 @@ export class LoanListComponent implements OnInit {
     this.applyFilter();
   }
 
+  onLaciChange(laci: string | undefined): void {
+    this.laciFilter.set(laci ?? 'SEMUA');
+    this.applyFilter();
+  }
+
+  onDateFromChange(d: Date | null): void {
+    this.dateFrom.set(d);
+    this.applyFilter();
+  }
+
+  onDateToChange(d: Date | null): void {
+    this.dateTo.set(d);
+    this.applyFilter();
+  }
+
   resetFilters(): void {
     this.searchQuery.set('');
     this.statusFilter.set('SEMUA');
     this.jenisFilter.set('SEMUA');
+    this.laciFilter.set('SEMUA');
+    this.dateFrom.set(null);
+    this.dateTo.set(null);
     this.applyFilter();
   }
 
@@ -529,22 +649,26 @@ export class LoanListComponent implements OnInit {
   }
 
   async lunas(l: LoanRow) {
+    const isAdmin = this.auth.isAdmin();
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: 'Tandai Pinjaman Lunas',
-            message:
-              'Pinjaman akan ditandai LUNAS dan berkas dilepas dari lokasi penyimpanan fisik.',
+            title: isAdmin ? 'Tandai Pinjaman Lunas' : 'Ajukan Pelunasan Berkas',
+            message: isAdmin
+              ? 'Pinjaman akan ditandai LUNAS dan berkas dilepas dari lokasi penyimpanan fisik.'
+              : 'Pengajuan pelunasan akan dikirim ke Admin untuk disetujui sebelum slot dikosongkan.',
             details: [
               `No. Pinjaman: ${l.numberLoan}`,
               `CIF: ${l.cif}${l.namaCustomer !== l.cif ? ` (${l.namaCustomer})` : ''}`,
               ...(l.slotKode ? [`Slot ${l.slotKode} akan dikosongkan kembali`] : []),
             ],
+            reasonLabel: isAdmin ? 'Alasan pelunasan (opsional)' : 'Alasan pelunasan (wajib)',
             reasonPlaceholder: 'Mis. Pelunasan normal / dipercepat',
-            confirmLabel: 'Tandai Lunas',
+            confirmLabel: isAdmin ? 'Tandai Lunas' : 'Kirim ke Admin',
             icon: 'task_alt',
+            required: !isAdmin,
           },
         })
         .afterClosed(),
@@ -552,24 +676,42 @@ export class LoanListComponent implements OnInit {
     if (!result?.confirmed) return;
 
     try {
-      await this.loanSvc.markLunas(l.id!, result.reason);
-      this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
-      await this.refresh();
+      if (isAdmin) {
+        await this.loanSvc.markLunas(l.id!, result.reason);
+        this.snack.open('Pinjaman LUNAS. Slot dikosongkan.', 'OK', { duration: 3000 });
+        await this.refresh();
+      } else {
+        await this.editReqSvc.submitActionForApproval({
+          requestType: 'LUNAS',
+          loanId: l.id!,
+          cif: l.cif,
+          numberLoan: l.numberLoan,
+          namaCustomer: l.namaCustomer,
+          slotKode: l.slotKode,
+          requestedByName: this.auth.currentUser()?.displayName ?? '',
+          reason: result.reason ?? '',
+        });
+        this.snack.open('Pengajuan pelunasan dikirim ke Admin untuk persetujuan.', 'OK', {
+          duration: 4500,
+        });
+      }
     } catch (error) {
       this.snack.open(errorMessage(error), 'OK', { duration: 4000 });
     }
   }
 
   async hapus(l: LoanRow) {
+    const isAdmin = this.auth.isAdmin();
     const isActive = l.status === 'AKTIF' && !!l.slotKode;
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: 'Hapus Berkas Pinjaman',
-            message:
-              'Berkas pinjaman dan seluruh dokumen jaminannya akan dihapus secara permanen dari arsip.',
+            title: isAdmin ? 'Hapus Berkas Pinjaman' : 'Ajukan Hapus Berkas',
+            message: isAdmin
+              ? 'Berkas pinjaman dan seluruh dokumen jaminannya akan dihapus secara permanen dari arsip.'
+              : 'Pengajuan penghapusan berkas akan dikirim ke Admin untuk ditinjau dan disetujui.',
             details: [
               `No. Pinjaman: ${l.numberLoan}`,
               `CIF: ${l.cif}${l.namaCustomer !== l.cif ? ` (${l.namaCustomer})` : ''}`,
@@ -577,10 +719,12 @@ export class LoanListComponent implements OnInit {
                 ? [`Slot ${l.slotKode} akan dikosongkan dan ruang di laci kembali tersedia`]
                 : []),
             ],
+            reasonLabel: isAdmin ? 'Alasan penghapusan (opsional)' : 'Alasan penghapusan (wajib)',
             reasonPlaceholder: 'Mis. Duplikat input atau berkas batal',
-            confirmLabel: 'Hapus Berkas',
+            confirmLabel: isAdmin ? 'Hapus Berkas' : 'Kirim ke Admin',
             tone: 'warn',
             icon: 'delete',
+            required: !isAdmin,
           },
         })
         .afterClosed(),
@@ -588,23 +732,49 @@ export class LoanListComponent implements OnInit {
     if (!result?.confirmed) return;
 
     try {
-      await this.loanSvc.deleteLoan(l.id!, result.reason);
-      this.snack.open(
-        isActive ? 'Berkas dihapus. Ruang di laci kembali tersedia.' : 'Berkas berhasil dihapus.',
-        'OK',
-        { duration: 3000 },
-      );
-      await this.refresh();
+      if (isAdmin) {
+        await this.loanSvc.deleteLoan(l.id!, result.reason);
+        this.snack.open(
+          isActive ? 'Berkas dihapus. Ruang di laci kembali tersedia.' : 'Berkas berhasil dihapus.',
+          'OK',
+          { duration: 3000 },
+        );
+        await this.refresh();
+      } else {
+        await this.editReqSvc.submitActionForApproval({
+          requestType: 'HAPUS',
+          loanId: l.id!,
+          cif: l.cif,
+          numberLoan: l.numberLoan,
+          namaCustomer: l.namaCustomer,
+          slotKode: l.slotKode,
+          requestedByName: this.auth.currentUser()?.displayName ?? '',
+          reason: result.reason ?? '',
+        });
+        this.snack.open('Pengajuan penghapusan berkas dikirim ke Admin untuk persetujuan.', 'OK', {
+          duration: 4500,
+        });
+      }
     } catch (error) {
       this.snack.open(errorMessage(error), 'OK', { duration: 4000 });
     }
   }
 
   private applyFilter(): void {
+    const f = this.dateFrom();
+    const t = this.dateTo();
+    const fromMs = f ? new Date(f.getFullYear(), f.getMonth(), f.getDate()).getTime() : null;
+    const toMs = t
+      ? new Date(t.getFullYear(), t.getMonth(), t.getDate(), 23, 59, 59, 999).getTime()
+      : null;
+
     this.dataSource.filter = JSON.stringify({
       q: this.searchQuery().trim().toLowerCase(),
       status: this.statusFilter(),
       jenis: this.jenisFilter(),
+      laci: this.laciFilter(),
+      fromMs,
+      toMs,
     });
     this.filteredCount.set(this.dataSource.filteredData.length);
     this.dataSource.paginator?.firstPage();

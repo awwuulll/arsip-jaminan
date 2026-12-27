@@ -27,6 +27,18 @@ export function alphabeticOnlyValidator(control: AbstractControl): ValidationErr
   return /^[A-Za-z\s]+$/.test(trimmed) ? null : { alphabeticOnly: true };
 }
 
+/** Pola teks nama umum: huruf, angka, spasi, dan tanda baca umum (.,'-/()&). */
+export const GENERAL_NAME_REGEX = /^[A-Za-z0-9\s.,'\-/()&]+$/;
+
+/** Memastikan nama boleh berisi huruf, angka, spasi, dan tanda baca umum. */
+export function generalNameValidator(control: AbstractControl): ValidationErrors | null {
+  const value: unknown = control.value;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return GENERAL_NAME_REGEX.test(trimmed) ? null : { generalName: true };
+}
+
 /** Memastikan nilai kontrol tanggal adalah objek Date atau string tanggal yang valid. */
 export function validDateValidator(control: AbstractControl): ValidationErrors | null {
   const value: unknown = control.value;

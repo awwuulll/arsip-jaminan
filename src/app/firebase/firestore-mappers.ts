@@ -7,7 +7,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { AuditLog, Cif, EditRequest, Jaminan, Loan, Slot } from '../models';
+import { AuditLog, BorrowRecord, Cif, EditRequest, Jaminan, Loan, Slot } from '../models';
 import { db, toJsDate } from './firebase';
 
 export const COLLECTIONS = {
@@ -20,6 +20,7 @@ export const COLLECTIONS = {
   slots: 'slots',
   auditLogs: 'auditLogs',
   editRequests: 'editRequests',
+  borrowRecords: 'borrowRecords',
 } as const;
 
 export interface CountersState {
@@ -27,6 +28,7 @@ export interface CountersState {
   nextJaminanId: number;
   nextAuditLogId: number;
   nextEditRequestId: number;
+  nextBorrowId: number;
 }
 
 export function countersRef(): DocumentReference {
@@ -48,6 +50,10 @@ export function parseCounters(data: Record<string, unknown> | undefined): Counte
       typeof data?.['nextEditRequestId'] === 'number' && data['nextEditRequestId'] >= 1
         ? data['nextEditRequestId']
         : 1,
+    nextBorrowId:
+      typeof data?.['nextBorrowId'] === 'number' && data['nextBorrowId'] >= 1
+        ? data['nextBorrowId']
+        : 1,
   };
 }
 
@@ -62,6 +68,7 @@ export function writeCountersInTx(tx: Transaction, next: CountersState): void {
     nextJaminanId: next.nextJaminanId,
     nextAuditLogId: next.nextAuditLogId,
     nextEditRequestId: next.nextEditRequestId,
+    nextBorrowId: next.nextBorrowId,
     updatedAt: serverTimestamp(),
   });
 }
@@ -128,13 +135,42 @@ export function mapAuditLog(data: Record<string, unknown>): AuditLog {
     ...(typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
     ...(typeof data['actorUid'] === 'string' ? { actorUid: data['actorUid'] } : {}),
     ...(typeof data['actorEmail'] === 'string' ? { actorEmail: data['actorEmail'] } : {}),
+    ...(typeof data['actorName'] === 'string' ? { actorName: data['actorName'] } : {}),
     createdAt: toJsDate(data['createdAt']),
   };
 }
 
-export function mapEditRequest(data: Record<string, unknown>): EditRequest {
+export function mapBorrowRecord(data: Record<string, unknown>): BorrowRecord {
   return {
     id: Number(data['id']),
+    loanId: Number(data['loanId']),
+    numberLoan: String(data['numberLoan'] ?? ''),
+    cif: String(data['cif'] ?? ''),
+    ...(typeof data['namaCustomer'] === 'string' ? { namaCustomer: data['namaCustomer'] } : {}),
+    ...(typeof data['slotKode'] === 'string' ? { slotKode: data['slotKode'] } : {}),
+    borrowerName: String(data['borrowerName'] ?? ''),
+    borrowerUnit: String(data['borrowerUnit'] ?? ''),
+    purpose: String(data['purpose'] ?? ''),
+    borrowedAt: toJsDate(data['borrowedAt']),
+    dueDate: String(data['dueDate'] ?? ''),
+    status: data['status'] === 'DIKEMBALIKAN' ? 'DIKEMBALIKAN' : 'DIPINJAM',
+    ...(data['returnedAt'] ? { returnedAt: toJsDate(data['returnedAt']) } : {}),
+    ...(typeof data['returnedByEmail'] === 'string'
+      ? { returnedByEmail: data['returnedByEmail'] }
+      : {}),
+    ...(typeof data['returnNote'] === 'string' ? { returnNote: data['returnNote'] } : {}),
+    createdByUid: String(data['createdByUid'] ?? ''),
+    createdByEmail: String(data['createdByEmail'] ?? ''),
+    createdByName: String(data['createdByName'] ?? ''),
+  };
+}
+
+export function mapEditRequest(data: Record<string, unknown>): EditRequest {
+  const reqType = data['requestType'];
+  return {
+    id: Number(data['id']),
+    requestType:
+      reqType === 'LUNAS' || reqType === 'HAPUS' ? reqType : 'EDIT',
     loanId: Number(data['loanId']),
     cif: String(data['cif'] ?? ''),
     numberLoan: String(data['numberLoan'] ?? ''),
@@ -192,4 +228,8 @@ export function auditLogDocRef(id: number) {
 
 export function editRequestDocRef(id: number) {
   return doc(collection(db, COLLECTIONS.editRequests), String(id));
+}
+
+export function borrowRecordDocRef(id: number) {
+  return doc(collection(db, COLLECTIONS.borrowRecords), String(id));
 }

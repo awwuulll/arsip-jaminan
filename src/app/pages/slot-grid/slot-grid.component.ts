@@ -16,11 +16,16 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ConfirmDialogComponent } from '../../components/confirm-dialog/confirm-dialog.component';
 import { EditLaciCapacityDialogComponent } from '../../components/edit-laci-capacity-dialog/edit-laci-capacity-dialog.component';
 import {
+  LoanDetailDialogComponent,
+  LoanDetailDialogData,
+} from '../../components/loan-detail-dialog/loan-detail-dialog.component';
+import {
   CAPACITY_PER_LACI,
   LACI_PER_CABINET,
   MAX_CAPACITY_PER_LACI,
   Slot,
 } from '../../models';
+import { AuthService } from '../../services/auth.service';
 import { CifService } from '../../services/cif.service';
 import { LoanService } from '../../services/loan.service';
 import {
@@ -98,78 +103,80 @@ interface KabinetGroup {
         </a>
       </div>
 
-      <section class="m3-card-elevated add-card">
-        <div class="add-header">
-          <div>
-            <h2 class="section-title">Tambah Filing Cabinet Baru</h2>
-            <p class="muted-text add-desc">
-              Atur nama kabinet, jumlah laci (1–{{ maxLaciPerCabinet }}), dan kapasitas berkas per
-              laci (1–{{ maxCapacityPerLaci }}). Contoh: 4 laci × 60 berkas = 240 posisi.
-            </p>
+      @if (auth.isAdmin()) {
+        <section class="m3-card-elevated add-card">
+          <div class="add-header">
+            <div>
+              <h2 class="section-title">Tambah Filing Cabinet Baru</h2>
+              <p class="muted-text add-desc">
+                Atur nama kabinet, jumlah laci (1–{{ maxLaciPerCabinet }}), dan kapasitas berkas per
+                laci (1–{{ maxCapacityPerLaci }}). Contoh: 4 laci × 60 berkas = 240 posisi.
+              </p>
+            </div>
           </div>
-        </div>
-        <div class="add-bar">
-          <div class="v2-field field-kabinet">
-            <label class="v2-label" for="input-kabinet">Nama Filing Cabinet</label>
-            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
-              <input
-                id="input-kabinet"
-                matInput
-                [(ngModel)]="newKabinet"
-                placeholder="FC1"
-                aria-label="Nama Filing Cabinet Baru"
-              />
-              <mat-hint>Contoh: FC1, FC2, atau KABINET-A</mat-hint>
-            </mat-form-field>
-          </div>
+          <div class="add-bar">
+            <div class="v2-field field-kabinet">
+              <label class="v2-label" for="input-kabinet">Nama Filing Cabinet</label>
+              <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+                <input
+                  id="input-kabinet"
+                  matInput
+                  [(ngModel)]="newKabinet"
+                  placeholder="FC1"
+                  aria-label="Nama Filing Cabinet Baru"
+                />
+                <mat-hint>Contoh: FC1, FC2, atau KABINET-A</mat-hint>
+              </mat-form-field>
+            </div>
 
-          <div class="v2-field field-num">
-            <label class="v2-label" for="input-laci">Jumlah Laci</label>
-            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
-              <input
-                id="input-laci"
-                matInput
-                type="number"
-                min="1"
-                [max]="maxLaciPerCabinet"
-                [(ngModel)]="newLaciCount"
-                aria-label="Jumlah Laci"
-              />
-              <mat-hint>1–{{ maxLaciPerCabinet }} laci</mat-hint>
-            </mat-form-field>
-          </div>
+            <div class="v2-field field-num">
+              <label class="v2-label" for="input-laci">Jumlah Laci</label>
+              <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+                <input
+                  id="input-laci"
+                  matInput
+                  type="number"
+                  min="1"
+                  [max]="maxLaciPerCabinet"
+                  [(ngModel)]="newLaciCount"
+                  aria-label="Jumlah Laci"
+                />
+                <mat-hint>1–{{ maxLaciPerCabinet }} laci</mat-hint>
+              </mat-form-field>
+            </div>
 
-          <div class="v2-field field-num">
-            <label class="v2-label" for="input-kapasitas">Kapasitas / Laci</label>
-            <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
-              <input
-                id="input-kapasitas"
-                matInput
-                type="number"
-                min="1"
-                [max]="maxCapacityPerLaci"
-                [(ngModel)]="newCapacityPerLaci"
-                aria-label="Kapasitas per Laci"
-              />
-              <mat-hint>1–{{ maxCapacityPerLaci }} berkas</mat-hint>
-            </mat-form-field>
-          </div>
+            <div class="v2-field field-num">
+              <label class="v2-label" for="input-kapasitas">Kapasitas / Laci</label>
+              <mat-form-field class="v2-mat-field" appearance="outline" subscriptSizing="dynamic">
+                <input
+                  id="input-kapasitas"
+                  matInput
+                  type="number"
+                  min="1"
+                  [max]="maxCapacityPerLaci"
+                  [(ngModel)]="newCapacityPerLaci"
+                  aria-label="Kapasitas per Laci"
+                />
+                <mat-hint>1–{{ maxCapacityPerLaci }} berkas</mat-hint>
+              </mat-form-field>
+            </div>
 
-          <div class="add-submit-wrap">
-            <button class="btn-add-kabinet" type="button" [disabled]="busy()" (click)="tambahKabinet()">
-              <mat-icon>inventory_2</mat-icon>
-              <span>Tambah ({{ previewLaciCount() }} Laci × {{ previewCapacity() }})</span>
-            </button>
+            <div class="add-submit-wrap">
+              <button class="btn-add-kabinet" type="button" [disabled]="busy()" (click)="tambahKabinet()">
+                <mat-icon>inventory_2</mat-icon>
+                <span>Tambah ({{ previewLaciCount() }} Laci × {{ previewCapacity() }})</span>
+              </button>
+            </div>
           </div>
-        </div>
-        @if (previewTotal() > 0) {
-          <div class="total-preview-row">
-            <span class="total-preview">
-              Total yang akan dibuat: <strong>{{ previewTotal() }} posisi berkas</strong>
-            </span>
-          </div>
-        }
-      </section>
+          @if (previewTotal() > 0) {
+            <div class="total-preview-row">
+              <span class="total-preview">
+                Total yang akan dibuat: <strong>{{ previewTotal() }} posisi berkas</strong>
+              </span>
+            </div>
+          }
+        </section>
+      }
 
       @if (slots().length > 0) {
         <section class="m3-card search-toolbar">
@@ -231,7 +238,11 @@ interface KabinetGroup {
               <div class="search-result-list">
                 @for (item of searchMatches().items; track item.kode) {
                   @if (item.status === 'TERISI' && item.loanId) {
-                    <a class="search-result-item" [routerLink]="['/loans', item.loanId]">
+                    <button
+                      type="button"
+                      class="search-result-item"
+                      (click)="openLoanDetail(item)"
+                    >
                       <div class="result-main">
                         <strong>
                           {{ item.loanNumber || 'Pinjaman #' + item.loanId }}
@@ -253,7 +264,7 @@ interface KabinetGroup {
                         </span>
                         <span class="slot-code">{{ item.kode }}</span>
                       </div>
-                    </a>
+                    </button>
                   } @else {
                     <a
                       class="search-result-item empty-result"
@@ -295,7 +306,11 @@ interface KabinetGroup {
           </span>
           <h3>Belum ada Filing Cabinet</h3>
           <p>
-            Tambahkan Filing Cabinet di atas sesuai jumlah laci dan kapasitas berkas di kantor Anda.
+            @if (auth.isAdmin()) {
+              Tambahkan Filing Cabinet di atas sesuai jumlah laci dan kapasitas berkas di kantor Anda.
+            } @else {
+              Hubungi Admin untuk menambahkan Filing Cabinet dan kapasitas laci penyimpanan.
+            }
           </p>
         </div>
       } @else if (visibleCabinets().length === 0) {
@@ -334,21 +349,23 @@ interface KabinetGroup {
                   >
                     {{ cab.occupancyPct }}% terpakai
                   </span>
-                  <button
-                    matIconButton
-                    type="button"
-                    class="delete-btn"
-                    [disabled]="busy() || cab.totalOccupied > 0"
-                    [attr.aria-label]="'Hapus ' + cab.title"
-                    [matTooltip]="
-                      cab.totalOccupied > 0
-                        ? 'Kosongkan semua berkas aktif terlebih dahulu untuk menghapus'
-                        : 'Hapus ' + cab.title
-                    "
-                    (click)="$event.stopPropagation(); hapusKabinet(cab)"
-                  >
-                    <mat-icon>delete</mat-icon>
-                  </button>
+                  @if (auth.isAdmin()) {
+                    <button
+                      matIconButton
+                      type="button"
+                      class="delete-btn"
+                      [disabled]="busy() || cab.totalOccupied > 0"
+                      [attr.aria-label]="'Hapus ' + cab.title"
+                      [matTooltip]="
+                        cab.totalOccupied > 0
+                          ? 'Kosongkan semua berkas aktif terlebih dahulu untuk menghapus'
+                          : 'Hapus ' + cab.title
+                      "
+                      (click)="$event.stopPropagation(); hapusKabinet(cab)"
+                    >
+                      <mat-icon>delete</mat-icon>
+                    </button>
+                  }
                 </mat-panel-description>
               </mat-expansion-panel-header>
 
@@ -407,33 +424,35 @@ interface KabinetGroup {
                             </a>
                           }
 
-                          <button
-                            matIconButton
-                            type="button"
-                            class="edit-btn"
-                            [disabled]="busy()"
-                            [attr.aria-label]="'Ubah kapasitas ' + group.label"
-                            matTooltip="Ubah kapasitas laci"
-                            (click)="editKapasitasLaci(group)"
-                          >
-                            <mat-icon>tune</mat-icon>
-                          </button>
+                          @if (auth.isAdmin()) {
+                            <button
+                              matIconButton
+                              type="button"
+                              class="edit-btn"
+                              [disabled]="busy()"
+                              [attr.aria-label]="'Ubah kapasitas ' + group.label"
+                              matTooltip="Ubah kapasitas laci"
+                              (click)="editKapasitasLaci(group)"
+                            >
+                              <mat-icon>tune</mat-icon>
+                            </button>
 
-                          <button
-                            matIconButton
-                            type="button"
-                            class="delete-btn"
-                            [disabled]="busy() || group.occupiedCount > 0"
-                            [attr.aria-label]="'Hapus ' + group.label"
-                            [matTooltip]="
-                              group.occupiedCount > 0
-                                ? 'Kosongkan berkas aktif di laci ini sebelum menghapus'
-                                : 'Hapus ' + group.label
-                            "
-                            (click)="hapusLaci(group)"
-                          >
-                            <mat-icon>delete</mat-icon>
-                          </button>
+                            <button
+                              matIconButton
+                              type="button"
+                              class="delete-btn"
+                              [disabled]="busy() || group.occupiedCount > 0"
+                              [attr.aria-label]="'Hapus ' + group.label"
+                              [matTooltip]="
+                                group.occupiedCount > 0
+                                  ? 'Kosongkan berkas aktif di laci ini sebelum menghapus'
+                                  : 'Hapus ' + group.label
+                              "
+                              (click)="hapusLaci(group)"
+                            >
+                              <mat-icon>delete</mat-icon>
+                            </button>
+                          }
                         </div>
                       </div>
 
@@ -463,9 +482,10 @@ interface KabinetGroup {
                         <div class="rak-grid">
                           @for (s of group.visibleSlots; track s.kode) {
                             @if (s.status === 'TERISI' && s.loanId) {
-                              <a
+                              <button
+                                type="button"
                                 class="rak terisi"
-                                [routerLink]="['/loans', s.loanId]"
+                                (click)="openLoanDetail(s)"
                                 [matTooltip]="
                                   (s.namaCustomer ? s.namaCustomer + ' · ' : '') +
                                   'Pinjaman ' +
@@ -483,7 +503,7 @@ interface KabinetGroup {
                                 } @else if (s.loanNumber) {
                                   <small class="rak-loan">{{ s.loanNumber }}</small>
                                 }
-                              </a>
+                              </button>
                             } @else {
                               <a
                                 class="rak"
@@ -648,6 +668,10 @@ interface KabinetGroup {
         overflow-y: auto;
       }
       .search-result-item {
+        width: 100%;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -828,6 +852,10 @@ interface KabinetGroup {
         gap: 10px;
       }
       .rak {
+        width: 100%;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -899,6 +927,7 @@ interface KabinetGroup {
   ],
 })
 export class SlotGridComponent implements OnInit {
+  readonly auth = inject(AuthService);
   private slotSvc = inject(SlotService);
   private loanSvc = inject(LoanService);
   private cifSvc = inject(CifService);
@@ -1142,8 +1171,22 @@ export class SlotGridComponent implements OnInit {
     }
   }
 
+  openLoanDetail(slot: SlotDisplay): void {
+    if (!slot.loanId) return;
+    this.dialog.open<LoanDetailDialogComponent, LoanDetailDialogData>(LoanDetailDialogComponent, {
+      width: '680px',
+      maxWidth: '95vw',
+      panelClass: 'loan-modal-panel',
+      data: {
+        loanId: slot.loanId,
+        numberLoan: slot.loanNumber || `Pinjaman #${slot.loanId}`,
+        cif: slot.cif || '-',
+      },
+    });
+  }
+
   async tambahKabinet() {
-    if (this.busy()) return;
+    if (!this.auth.isAdmin() || this.busy()) return;
     const kabinet = this.newKabinet.trim().toUpperCase().replace(/\s+/g, '-');
     const laciCount = Number(this.newLaciCount);
     const capacityPerLaci = Number(this.newCapacityPerLaci);
@@ -1167,7 +1210,7 @@ export class SlotGridComponent implements OnInit {
   }
 
   async editKapasitasLaci(group: LaciGroup) {
-    if (this.busy()) return;
+    if (!this.auth.isAdmin() || this.busy()) return;
     const newCapacity = await firstValueFrom(
       this.dialog
         .open(EditLaciCapacityDialogComponent, {
@@ -1209,7 +1252,7 @@ export class SlotGridComponent implements OnInit {
   }
 
   async hapusLaci(group: LaciGroup) {
-    if (this.busy() || group.occupiedCount > 0) return;
+    if (!this.auth.isAdmin() || this.busy() || group.occupiedCount > 0) return;
     const confirmed = await firstValueFrom(
       this.dialog
         .open(ConfirmDialogComponent, {
@@ -1241,7 +1284,7 @@ export class SlotGridComponent implements OnInit {
   }
 
   async hapusKabinet(cab: KabinetGroup) {
-    if (this.busy() || cab.totalOccupied > 0) return;
+    if (!this.auth.isAdmin() || this.busy() || cab.totalOccupied > 0) return;
     const confirmed = await firstValueFrom(
       this.dialog
         .open(ConfirmDialogComponent, {

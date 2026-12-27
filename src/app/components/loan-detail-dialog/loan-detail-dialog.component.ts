@@ -164,7 +164,7 @@ export interface LoanDetailDialogData {
           (click)="dialogRef.close()"
         >
           <mat-icon>open_in_new</mat-icon>
-          Buka Halaman Detail
+          Selengkapnya
         </a>
         <button type="button" class="btn-primary" (click)="dialogRef.close()">Tutup</button>
       </div>

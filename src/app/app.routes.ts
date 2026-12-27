@@ -45,6 +45,20 @@ export const routes: Routes = [
       import('./pages/loan-detail/loan-detail.component').then((m) => m.LoanDetailComponent),
   },
   {
+    path: 'cif',
+    title: 'Daftar Nasabah (CIF)',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./pages/cif-list/cif-list.component').then((m) => m.CifListComponent),
+  },
+  {
+    path: 'peminjaman',
+    title: 'Peminjaman Berkas',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./pages/borrow-list/borrow-list.component').then((m) => m.BorrowListComponent),
+  },
+  {
     path: 'slots',
     title: 'Lokasi Penyimpanan',
     canActivate: [authGuard],
