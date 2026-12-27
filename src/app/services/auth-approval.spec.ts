@@ -1,6 +1,7 @@
 import { db } from '../db/app.db';
+import { EditLoanSnapshot } from '../models';
 import { AuthService } from './auth.service';
-import { EditRequestService } from './edit-request.service';
+import { EditRequestService, computeLoanDiff } from './edit-request.service';
 
 beforeEach(async () => {
   localStorage.clear();
@@ -11,6 +12,26 @@ beforeEach(async () => {
 afterAll(async () => {
   await db.close();
 });
+
+const BASE_SNAPSHOT: EditLoanSnapshot = {
+  cif: '10001',
+  namaCustomer: 'Budi Santoso',
+  numberLoan: '2026001',
+  namaKreditur: 'Bank Contoh',
+  tanggalPerjanjianKredit: '2026-01-10T00:00:00.000Z',
+  nomorPerjanjianKredit: '998877',
+  plafon: 15_000_000,
+  slotKode: 'FC1-L1-1',
+  jaminan: [
+    {
+      jenis: 'SK 100',
+      nama: 'SK Budi',
+      nomor: 'SK-01',
+      tanggalSk: '2026-01-05T00:00:00.000Z',
+      jenisBerkas: 'ASLI',
+    },
+  ],
+};
 
 describe('AuthService', () => {
   it('membuat akun admin default, membuat user biasa, dan memverifikasi login/status', async () => {
@@ -51,53 +72,81 @@ describe('AuthService', () => {
 });
 
 describe('EditRequestService', () => {
-  it('mengelola alur PENDING -> APPROVED -> USED dan memaksa request ulang setelah disimpan', async () => {
+  it('menghitung diff sebelum/sesudah, wajib catatan saat tolak, dan mendukung ajukan ulang hingga disetujui', async () => {
     const reqSvc = new EditRequestService();
 
-    const created = await reqSvc.createRequest({
+    // Tidak boleh submit tanpa perubahan
+    expect(computeLoanDiff(BASE_SNAPSHOT, BASE_SNAPSHOT)).toEqual([]);
+    await expect(
+      reqSvc.submitEditForApproval({
+        loanId: 7,
+        requestedBy: 'staff01',
+        requestedByName: 'Staff Satu',
+        before: BASE_SNAPSHOT,
+        after: BASE_SNAPSHOT,
+      }),
+    ).rejects.toThrow(/Tidak ada perubahan/);
+
+    // Submit perubahan valid -> status PENDING + diff akurat
+    const edited: EditLoanSnapshot = {
+      ...BASE_SNAPSHOT,
+      namaKreditur: 'Bank Nusantara',
+      slotKode: 'FC1-L2-3',
+      plafon: 20_000_000,
+    };
+    const created = await reqSvc.submitEditForApproval({
       loanId: 7,
-      cif: '10001',
-      numberLoan: '2026001',
-      namaCustomer: 'Budi',
       requestedBy: 'staff01',
       requestedByName: 'Staff Satu',
-      reason: 'Koreksi nomor SK',
+      before: BASE_SNAPSHOT,
+      after: edited,
     });
     expect(created.status).toBe('PENDING');
     expect(reqSvc.pendingCount()).toBe(1);
+    expect(created.changes?.map((c) => c.label)).toEqual([
+      'Nama Kreditur',
+      'Plafon',
+      'Lokasi Penyimpanan',
+    ]);
 
-    // Tidak boleh mengajukan duplikat saat masih PENDING
+    // Tidak boleh submit duplikat saat masih PENDING
     await expect(
-      reqSvc.createRequest({
+      reqSvc.submitEditForApproval({
         loanId: 7,
-        cif: '10001',
-        numberLoan: '2026001',
         requestedBy: 'staff01',
         requestedByName: 'Staff Satu',
-        reason: 'Duplikat',
+        before: BASE_SNAPSHOT,
+        after: edited,
       }),
     ).rejects.toThrow(/menunggu persetujuan/);
 
-    // Admin menyetujui permintaan
-    await reqSvc.approveRequest(created.id!, 'admin', 'Silakan diperbaiki');
+    // Admin menolak tanpa catatan -> wajib ditolak error
+    await expect(reqSvc.rejectRequest(created.id!, 'admin', '   ')).rejects.toThrow(
+      /Catatan perbaikan wajib diisi/,
+    );
+
+    // Admin menolak dengan catatan perbaikan -> berhasil
+    await reqSvc.rejectRequest(created.id!, 'admin', 'Pastikan plafon sesuai akad kredit.');
     expect(reqSvc.pendingCount()).toBe(0);
-    expect((await reqSvc.hasApprovedRequest(7, 'staff01'))?.status).toBe('APPROVED');
+    const rejected = await reqSvc.getLatestForLoanAndUser(7, 'staff01');
+    expect(rejected?.status).toBe('REJECTED');
+    expect(rejected?.adminNote).toBe('Pastikan plafon sesuai akad kredit.');
 
-    // Setelah user menyimpan perubahan, izin otomatis menjadi USED
-    await reqSvc.consumeApprovedRequest(7, 'staff01');
-    expect(await reqSvc.hasApprovedRequest(7, 'staff01')).toBeNull();
-    expect((await reqSvc.getLatestForLoanAndUser(7, 'staff01'))?.status).toBe('USED');
-
-    // User dapat mengajukan ulang setelah izin sebelumnya USED
-    const second = await reqSvc.createRequest({
+    // User dapat merevisi & mengajukan ulang setelah ditolak
+    const revised: EditLoanSnapshot = { ...edited, plafon: 18_000_000 };
+    const second = await reqSvc.submitEditForApproval({
       loanId: 7,
-      cif: '10001',
-      numberLoan: '2026001',
       requestedBy: 'staff01',
       requestedByName: 'Staff Satu',
-      reason: 'Pindah ke laci FC1-L2',
+      before: BASE_SNAPSHOT,
+      after: revised,
     });
     expect(second.status).toBe('PENDING');
     expect(reqSvc.pendingCount()).toBe(1);
+
+    // Admin menyetujui -> status APPROVED dan pendingCount kembali 0
+    await reqSvc.markApproved(second.id!, 'admin', 'Sudah sesuai dokumen.');
+    expect(reqSvc.pendingCount()).toBe(0);
+    expect((await reqSvc.getLatestForLoanAndUser(7, 'staff01'))?.status).toBe('APPROVED');
   });
 });

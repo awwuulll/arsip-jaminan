@@ -16,6 +16,7 @@ export interface ReasonDialogData {
   cancelLabel?: string;
   tone?: 'primary' | 'warn';
   icon?: string;
+  required?: boolean;
 }
 
 export interface ReasonDialogResult {
@@ -47,11 +48,17 @@ export interface ReasonDialogResult {
         </ul>
       }
       <mat-form-field class="reason-field" subscriptSizing="dynamic">
-        <mat-label>{{ data.reasonLabel ?? 'Catatan / alasan (opsional)' }}</mat-label>
+        <mat-label>
+          {{ data.reasonLabel ?? 'Catatan / alasan (opsional)' }}
+          @if (data.required) {
+            <span>*</span>
+          }
+        </mat-label>
         <textarea
           matInput
           rows="2"
           [(ngModel)]="reason"
+          [required]="!!data.required"
           [placeholder]="data.reasonPlaceholder ?? 'Mis. Koreksi data atau pelunasan dipercepat'"
         ></textarea>
       </mat-form-field>
@@ -61,7 +68,12 @@ export interface ReasonDialogResult {
       <button matButton="text" (click)="close(false)">
         {{ data.cancelLabel ?? 'Batal' }}
       </button>
-      <button matButton="filled" [class.warn-btn]="data.tone === 'warn'" (click)="close(true)">
+      <button
+        matButton="filled"
+        [class.warn-btn]="data.tone === 'warn'"
+        [disabled]="data.required && !reason.trim()"
+        (click)="close(true)"
+      >
         {{ data.confirmLabel ?? 'Ya, Lanjutkan' }}
       </button>
     </mat-dialog-actions>
@@ -133,6 +145,7 @@ export class ReasonDialogComponent {
 
   close(confirmed: boolean): void {
     const trimmed = this.reason.trim();
+    if (confirmed && this.data.required && !trimmed) return;
     this.dialogRef.close({ confirmed, reason: trimmed || undefined });
   }
 }

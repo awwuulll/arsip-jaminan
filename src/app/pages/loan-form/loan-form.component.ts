@@ -15,7 +15,16 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { startWith } from 'rxjs';
-import { Cif, Jaminan, JenisBerkas, JenisJaminan, Slot, StatusLoan } from '../../models';
+import {
+  Cif,
+  EditLoanSnapshot,
+  EditRequest,
+  Jaminan,
+  JenisBerkas,
+  JenisJaminan,
+  Slot,
+  StatusLoan,
+} from '../../models';
 import { AuthService } from '../../services/auth.service';
 import { CifService } from '../../services/cif.service';
 import { EditRequestService } from '../../services/edit-request.service';
@@ -94,8 +103,11 @@ export class LoanFormComponent implements OnInit {
   editingStatus = signal<StatusLoan>('AKTIF');
   originalSlotKode = signal<string | null>(null);
   originalLaci = signal<string | null>(null);
+  originalSnapshot = signal<EditLoanSnapshot | null>(null);
+  lastRejectedRequest = signal<EditRequest | null>(null);
 
   isEditMode = computed(() => this.editLoanId() !== null);
+  isRegularUser = computed(() => !this.auth.isAdmin());
 
   allSlots = signal<Slot[]>([]);
   selectedLaci = signal<string>('');
@@ -212,16 +224,22 @@ export class LoanFormComponent implements OnInit {
           return;
         }
         if (!this.auth.isAdmin()) {
-          const user = this.auth.currentUser();
-          const approved = user ? await this.editReqSvc.hasApprovedRequest(id, user.username) : null;
-          if (!approved) {
+          const pending = await this.editReqSvc.getPendingForLoan(id);
+          if (pending) {
             this.snack.open(
-              'Anda memerlukan persetujuan admin untuk mengedit berkas ini.',
+              'Perubahan berkas ini sedang menunggu persetujuan Admin.',
               'OK',
-              { duration: 4500 },
+              { duration: 4000 },
             );
             await this.router.navigate(['/loans', id]);
             return;
+          }
+          const user = this.auth.currentUser();
+          if (user) {
+            const latest = await this.editReqSvc.getLatestForLoanAndUser(id, user.username);
+            if (latest?.status === 'REJECTED') {
+              this.lastRejectedRequest.set(latest);
+            }
           }
         }
         await this.loadForEdit(id, slots);
@@ -283,6 +301,24 @@ export class LoanFormComponent implements OnInit {
       plafon: detail.loan.plafon,
       slotKode: detail.loan.slotKode ?? '',
       reason: '',
+    });
+
+    this.originalSnapshot.set({
+      cif: detail.loan.cif,
+      namaCustomer: detail.cif?.nama ?? '',
+      numberLoan: detail.loan.numberLoan,
+      namaKreditur: detail.loan.namaKreditur,
+      tanggalPerjanjianKredit: detail.loan.tanggalPerjanjianKredit,
+      nomorPerjanjianKredit: detail.loan.nomorPerjanjianKredit,
+      plafon: detail.loan.plafon,
+      slotKode: detail.loan.slotKode,
+      jaminan: detail.jaminan.map((j) => ({
+        jenis: j.jenis,
+        nama: j.nama,
+        nomor: j.nomor,
+        tanggalSk: j.tanggalSk,
+        jenisBerkas: j.jenisBerkas,
+      })),
     });
 
     this.jaminanArray.clear();
@@ -407,9 +443,9 @@ export class LoanFormComponent implements OnInit {
     try {
       const editId = this.editLoanId();
       if (editId !== null) {
-        await this.loanSvc.updateLoan(editId, {
+        const afterPayload: EditLoanSnapshot = {
           cif: v.cif!.trim(),
-          namaCustomer: v.namaCustomer?.trim() || undefined,
+          namaCustomer: v.namaCustomer?.trim() ?? '',
           numberLoan: v.numberLoan!.trim(),
           namaKreditur: v.namaKreditur!.trim(),
           tanggalPerjanjianKredit: tglPerjanjian.toISOString(),
@@ -418,26 +454,46 @@ export class LoanFormComponent implements OnInit {
           slotKode: this.editingStatus() === 'AKTIF' ? v.slotKode || undefined : undefined,
           reason: v.reason?.trim() || undefined,
           jaminan,
-        });
+        };
+
         const currentUser = this.auth.currentUser();
         if (currentUser && currentUser.role !== 'ADMIN') {
-          await this.editReqSvc.consumeApprovedRequest(editId, currentUser.username);
+          const before = this.originalSnapshot();
+          if (!before) {
+            throw new Error('Data awal berkas tidak ditemukan.');
+          }
+          await this.editReqSvc.submitEditForApproval({
+            loanId: editId,
+            requestedBy: currentUser.username,
+            requestedByName: currentUser.displayName,
+            before,
+            after: afterPayload,
+            reason: v.reason?.trim() || undefined,
+          });
+          this.snack.open(
+            'Perubahan dikirim ke Admin dan sedang menunggu persetujuan.',
+            'OK',
+            { duration: 4500 },
+          );
+          await this.router.navigate(['/loans', editId]);
+          return;
         }
+
+        await this.loanSvc.updateLoan(editId, {
+          ...afterPayload,
+          namaCustomer: afterPayload.namaCustomer || undefined,
+        });
         const moved =
           this.editingStatus() === 'AKTIF' &&
           this.originalSlotKode() &&
           v.slotKode &&
           this.originalSlotKode() !== v.slotKode;
-        const suffix =
-          currentUser && currentUser.role !== 'ADMIN'
-            ? ' Untuk mengedit kembali, ajukan izin baru ke admin.'
-            : '';
         this.snack.open(
-          (moved
+          moved
             ? `Perubahan disimpan. Berkas dipindah ke ${v.slotKode}.`
-            : 'Perubahan berkas berhasil disimpan.') + suffix,
+            : 'Perubahan berkas berhasil disimpan.',
           'OK',
-          { duration: 4000 },
+          { duration: 3500 },
         );
         await this.router.navigate(['/loans', editId]);
       } else {

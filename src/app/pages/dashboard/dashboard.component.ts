@@ -161,9 +161,9 @@ const REQ_LABELS: Record<EditRequestStatus, string> = {
         <section class="m3-card-elevated panel-card user-req-panel">
           <div class="panel-head">
             <div>
-              <h2 class="section-title">Status Permintaan Edit Saya</h2>
+              <h2 class="section-title">Status Perubahan Edit Saya</h2>
               <p class="panel-desc">
-                Riwayat pengajuan izin edit / pindah laci Anda (1× simpan per persetujuan admin).
+                Riwayat perubahan yang Anda ajukan untuk disetujui Admin.
               </p>
             </div>
             <a class="link-v2" routerLink="/loans">Daftar Pinjaman</a>
@@ -171,8 +171,9 @@ const REQ_LABELS: Record<EditRequestStatus, string> = {
 
           @if (myRequests().length === 0) {
             <p class="muted-note">
-              Belum ada pengajuan izin edit. Buka detail berkas pinjaman lalu klik
-              <strong>Ajukan Izin Edit</strong> bila perlu mengubah data atau memindahkan laci.
+              Belum ada pengajuan perubahan. Buka detail berkas pinjaman lalu klik
+              <strong>Edit / Pindah Laci</strong>; perubahan akan masuk ke antrean persetujuan
+              Admin.
             </p>
           } @else {
             <div class="req-mini-list">

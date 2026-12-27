@@ -16,6 +16,30 @@
     </a>
   </div>
 
+  @if (isEditMode() && isRegularUser()) {
+    @if (lastRejectedRequest(); as rej) {
+      <div class="m3-callout error callout-v2">
+        <div class="m3-callout-body">
+          <mat-icon>feedback</mat-icon>
+          <span>
+            <strong>Perubahan sebelumnya ditolak oleh {{ rej.reviewedBy }}.</strong>
+            Perlu diperbaiki: {{ rej.adminNote }}
+          </span>
+        </div>
+      </div>
+    } @else {
+      <div class="m3-callout callout-v2">
+        <div class="m3-callout-body">
+          <mat-icon>info_outline</mat-icon>
+          <span>
+            Saat menekan <strong>Simpan Perubahan</strong>, usulan perubahan Anda akan dikirim ke
+            Admin dan menunggu persetujuan sebelum diterapkan.
+          </span>
+        </div>
+      </div>
+    }
+  }
+
   @if (!slotsLoading() && !isEditMode() && availableLaciCount() === 0) {
     <div class="m3-callout callout-v2">
       <div class="m3-callout-body">
@@ -419,7 +443,9 @@
         <mat-icon>check_circle</mat-icon>
         {{
           saving()
-            ? 'Menyimpan…'
+            ? isEditMode() && isRegularUser()
+              ? 'Mengirim untuk Persetujuan…'
+              : 'Menyimpan…'
             : isEditMode()
               ? 'Simpan Perubahan'
               : 'Simpan Berkas'

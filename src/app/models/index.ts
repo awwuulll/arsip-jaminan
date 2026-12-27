@@ -77,6 +77,33 @@ export interface AppUser {
 
 export type EditRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED';
 
+export interface EditChangeItem {
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface EditJaminanSnapshot {
+  jenis: JenisJaminan;
+  nama: string;
+  nomor: string;
+  tanggalSk: string; // ISO string
+  jenisBerkas: JenisBerkas;
+}
+
+export interface EditLoanSnapshot {
+  cif: string;
+  namaCustomer: string;
+  numberLoan: string;
+  namaKreditur: string;
+  tanggalPerjanjianKredit: string; // ISO string
+  nomorPerjanjianKredit: string;
+  plafon: number;
+  slotKode?: string;
+  reason?: string;
+  jaminan: EditJaminanSnapshot[];
+}
+
 export interface EditRequest {
   id?: number;
   loanId: number;
@@ -87,6 +114,9 @@ export interface EditRequest {
   requestedByName: string;
   reason: string;
   status: EditRequestStatus;
+  beforeSnapshot?: EditLoanSnapshot;
+  afterPayload?: EditLoanSnapshot;
+  changes?: EditChangeItem[];
   adminNote?: string;
   reviewedBy?: string;
   reviewedAt?: Date;

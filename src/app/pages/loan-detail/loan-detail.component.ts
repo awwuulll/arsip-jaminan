@@ -149,15 +149,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
                   <mat-icon>edit</mat-icon>
                   Edit / Pindah Laci
                 </a>
-              } @else if (editRequest()?.status === 'PENDING') {
+              } @else {
                 <button matButton="outlined" type="button" disabled>
                   <mat-icon>hourglass_top</mat-icon>
                   Menunggu Approval
-                </button>
-              } @else {
-                <button matButton="outlined" type="button" (click)="requestEdit(d)">
-                  <mat-icon>edit_note</mat-icon>
-                  Ajukan Izin Edit
                 </button>
               }
               @if (d.loan.status === 'AKTIF') {
@@ -175,31 +170,42 @@ const ACTION_LABELS: Record<AuditAction, string> = {
         </section>
 
         @if (!auth.isAdmin() && editRequest(); as req) {
-          @if (req.status === 'APPROVED') {
-            <div class="m3-callout approval-approved no-print">
-              <div class="m3-callout-body">
-                <mat-icon>check_circle</mat-icon>
-                <span>
-                  Izin edit disetujui oleh <strong>{{ req.reviewedBy }}</strong>. Anda dapat
-                  mengedit/memindahkan laci berkas ini <strong>1 kali simpan perubahan</strong>.
-                  @if (req.adminNote) {
-                    (Catatan: {{ req.adminNote }})
-                  }
-                </span>
-              </div>
-              <a matButton="filled" [routerLink]="['/loans', d.loan.id, 'edit']">
-                <mat-icon>edit</mat-icon>
-                Edit Sekarang
-              </a>
-            </div>
-          } @else if (req.status === 'PENDING') {
-            <div class="m3-callout no-print">
-              <div class="m3-callout-body">
-                <mat-icon>hourglass_top</mat-icon>
-                <span>
-                  Pengajuan izin edit/pindah laci Anda sedang
-                  <strong>menunggu persetujuan Admin</strong>. Alasan: "{{ req.reason }}"
-                </span>
+          @if (req.status === 'PENDING') {
+            <div class="pending-banner no-print">
+              <mat-progress-bar mode="indeterminate" />
+              <div class="pending-banner-content">
+                <div class="m3-callout-body">
+                  <mat-icon>hourglass_top</mat-icon>
+                  <span>
+                    Perubahan Anda sedang <strong>menunggu persetujuan Admin</strong>. Data berkas
+                    akan diperbarui otomatis setelah disetujui.
+                  </span>
+                </div>
+                @if (req.changes && req.changes.length > 0) {
+                  <div class="diff-box">
+                    <div class="diff-box-title">Perubahan yang Diajukan (Sebelum vs. Sesudah)</div>
+                    <div class="diff-scroll">
+                      <table class="diff-table">
+                        <thead>
+                          <tr>
+                            <th>Bagian</th>
+                            <th>Sebelum</th>
+                            <th>Sesudah</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (item of req.changes; track item.label) {
+                            <tr>
+                              <td class="diff-field">{{ item.label }}</td>
+                              <td class="diff-before">{{ item.before }}</td>
+                              <td class="diff-after">{{ item.after }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
               </div>
             </div>
           } @else if (req.status === 'REJECTED') {
@@ -207,21 +213,25 @@ const ACTION_LABELS: Record<AuditAction, string> = {
               <div class="m3-callout-body">
                 <mat-icon>block</mat-icon>
                 <span>
-                  Pengajuan edit sebelumnya ditolak oleh {{ req.reviewedBy }}.
+                  Perubahan sebelumnya ditolak oleh <strong>{{ req.reviewedBy }}</strong>.
                   @if (req.adminNote) {
-                    Catatan: {{ req.adminNote }}.
+                    Perlu diperbaiki: <strong>{{ req.adminNote }}</strong>.
                   }
-                  Anda dapat mengajukan ulang bila diperlukan.
+                  Silakan klik <strong>Edit / Pindah Laci</strong> untuk memperbaiki dan mengirim
+                  ulang.
                 </span>
               </div>
             </div>
-          } @else if (req.status === 'USED') {
-            <div class="m3-callout approval-used no-print">
+          } @else if (req.status === 'APPROVED') {
+            <div class="m3-callout approval-approved no-print">
               <div class="m3-callout-body">
-                <mat-icon>info_outline</mat-icon>
+                <mat-icon>check_circle</mat-icon>
                 <span>
-                  Izin edit sebelumnya sudah digunakan saat menyimpan perubahan. Ajukan izin baru
-                  ke Admin jika perlu mengedit kembali.
+                  Perubahan terakhir Anda telah disetujui dan diterapkan oleh
+                  <strong>{{ req.reviewedBy }}</strong>.
+                  @if (req.adminNote) {
+                    (Catatan: {{ req.adminNote }})
+                  }
                 </span>
               </div>
             </div>
@@ -542,6 +552,20 @@ const ACTION_LABELS: Record<AuditAction, string> = {
         background: var(--mat-sys-error-container);
         color: var(--mat-sys-on-error-container);
       }
+      .pending-banner {
+        border: 1px solid var(--warning-border);
+        border-radius: var(--radius);
+        background: var(--warning-bg);
+        overflow: hidden;
+        margin-bottom: 20px;
+      }
+      .pending-banner-content {
+        padding: 14px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        color: var(--warning-text);
+      }
       .approval-approved {
         background: #ecfdf5;
         border-color: #a7f3d0;
@@ -549,14 +573,6 @@ const ACTION_LABELS: Record<AuditAction, string> = {
       }
       .approval-approved .m3-callout-body mat-icon {
         color: #059669;
-      }
-      .approval-used {
-        background: #f8fafc;
-        border-color: var(--border);
-        color: var(--ink-muted);
-      }
-      .approval-used .m3-callout-body mat-icon {
-        color: var(--ink-muted);
       }
       /* Styling label cetak */
       .print-label {
@@ -659,7 +675,7 @@ export class LoanDetailComponent implements OnInit {
   jaminanCols = ['jenis', 'nama', 'nomor', 'tanggalSk', 'jenisBerkas'];
 
   canEditDirectly(): boolean {
-    return this.auth.isAdmin() || this.editRequest()?.status === 'APPROVED';
+    return this.auth.isAdmin() || this.editRequest()?.status !== 'PENDING';
   }
 
   ngOnInit(): void {
@@ -760,49 +776,6 @@ export class LoanDetailComponent implements OnInit {
     }
   }
 
-  async requestEdit(d: LoanDetail): Promise<void> {
-    const user = this.auth.currentUser();
-    if (!user || !d.loan.id) return;
-    const result = await firstValueFrom(
-      this.dialog
-        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
-          width: '440px',
-          data: {
-            title: 'Ajukan Izin Edit / Pindah Laci',
-            message: `Kirim permintaan ke Admin untuk mengedit atau memindahkan laci berkas CIF ${d.loan.cif} (${d.loan.numberLoan}).`,
-            reasonLabel: 'Alasan perubahan (wajib)',
-            reasonPlaceholder: 'Mis. Koreksi nomor SK atau pindah ke laci baru',
-            confirmLabel: 'Kirim Permintaan',
-            icon: 'edit_note',
-          },
-        })
-        .afterClosed(),
-    );
-    if (!result?.confirmed) return;
-    if (!result.reason?.trim()) {
-      this.snack.open('Alasan perubahan wajib diisi.', 'OK', { duration: 3500 });
-      return;
-    }
-
-    try {
-      const req = await this.editReqSvc.createRequest({
-        loanId: d.loan.id,
-        cif: d.loan.cif,
-        numberLoan: d.loan.numberLoan,
-        namaCustomer: d.cif?.nama,
-        requestedBy: user.username,
-        requestedByName: user.displayName,
-        reason: result.reason,
-      });
-      this.editRequest.set(req);
-      this.snack.open('Permintaan izin edit dikirim. Menunggu persetujuan Admin.', 'OK', {
-        duration: 4000,
-      });
-    } catch (err: unknown) {
-      this.snack.open(errorMessage(err, 'Gagal mengirim permintaan.'), 'OK', { duration: 4000 });
-    }
-  }
-
   private async load(id: number): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
@@ -812,7 +785,10 @@ export class LoanDetailComponent implements OnInit {
         this.loanSvc.getDetail(id),
         this.auditSvc.getByLoan(id).catch(() => []),
         user && user.role !== 'ADMIN'
-          ? this.editReqSvc.getLatestForLoanAndUser(id, user.username).catch(() => null)
+          ? this.editReqSvc
+              .getPendingForLoan(id)
+              .then((p) => p ?? this.editReqSvc.getLatestForLoanAndUser(id, user.username))
+              .catch(() => null)
           : Promise.resolve(null),
       ]);
       this.detail.set(detail);

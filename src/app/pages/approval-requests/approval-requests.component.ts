@@ -12,6 +12,7 @@ import {
 import { EditRequest, EditRequestStatus } from '../../models';
 import { AuthService } from '../../services/auth.service';
 import { EditRequestService } from '../../services/edit-request.service';
+import { LoanService } from '../../services/loan.service';
 import { errorMessage } from '../../utils/error-message';
 
 type RequestFilter = 'ALL' | EditRequestStatus;
@@ -20,7 +21,7 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
   PENDING: 'MENUNGGU',
   APPROVED: 'DISETUJUI',
   REJECTED: 'DITOLAK',
-  USED: 'SUDAH DIPAKAI',
+  USED: 'SELESAI',
 };
 
 @Component({
@@ -32,8 +33,8 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
         <div>
           <h1 class="page-title">Persetujuan Edit &amp; Pindah Laci</h1>
           <p class="page-subtitle">
-            Tinjau permintaan user biasa untuk mengedit atau memindahkan laci berkas. Setiap
-            persetujuan berlaku untuk <strong>1 kali simpan perubahan</strong>.
+            Tinjau perbandingan <strong>sebelum dan sesudah</strong> perubahan yang diajukan user
+            biasa. Saat ditolak, catatan perbaikan wajib diisi.
           </p>
         </div>
       </div>
@@ -54,15 +55,15 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
 
       @if (loading()) {
         <div class="m3-card-elevated empty-state">
-          <p class="muted-text">Memuat permintaan persetujuan…</p>
+          <p class="muted-text">Memuat daftar perubahan…</p>
         </div>
       } @else if (filteredRequests().length === 0) {
         <div class="m3-card-elevated empty-state">
           <span class="empty-icon">
             <mat-icon>fact_check</mat-icon>
           </span>
-          <h3>Tidak ada permintaan</h3>
-          <p>Belum ada permintaan edit / pindah laci untuk filter ini.</p>
+          <h3>Tidak ada pengajuan</h3>
+          <p>Belum ada perubahan edit / pindah laci untuk filter ini.</p>
         </div>
       } @else {
         <div class="req-list">
@@ -100,15 +101,47 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
                 </span>
               </div>
 
-              <div class="req-reason-box">
-                <span class="reason-label">Alasan Pengajuan:</span>
-                <p>{{ req.reason }}</p>
-              </div>
+              @if (req.changes && req.changes.length > 0) {
+                <div class="diff-box">
+                  <div class="diff-box-title">
+                    Perbandingan Perubahan — {{ req.changes.length }} bagian berubah
+                  </div>
+                  <div class="diff-scroll">
+                    <table class="diff-table">
+                      <thead>
+                        <tr>
+                          <th>Bagian</th>
+                          <th>Sebelum</th>
+                          <th>Sesudah</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (item of req.changes; track item.label) {
+                          <tr>
+                            <td class="diff-field">{{ item.label }}</td>
+                            <td class="diff-before">{{ item.before }}</td>
+                            <td class="diff-after">{{ item.after }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              } @else {
+                <div class="req-reason-box">
+                  <span class="reason-label">Ringkasan Pengajuan:</span>
+                  <p>{{ req.reason }}</p>
+                </div>
+              }
 
               @if (req.adminNote) {
-                <p class="admin-note">
-                  <strong>Catatan Admin ({{ req.reviewedBy }}):</strong> {{ req.adminNote }}
-                </p>
+                <div class="admin-note-box" [class.rejected]="req.status === 'REJECTED'">
+                  <strong>
+                    {{ req.status === 'REJECTED' ? 'Catatan Perbaikan' : 'Catatan Admin' }}
+                    ({{ req.reviewedBy }}):
+                  </strong>
+                  <span>{{ req.adminNote }}</span>
+                </div>
               }
 
               <div class="req-footer">
@@ -118,9 +151,6 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
                       Ditinjau {{ req.reviewedAt | date: 'dd MMM yyyy HH:mm' }} oleh
                       {{ req.reviewedBy }}
                     </span>
-                  }
-                  @if (req.usedAt) {
-                    <span>· Digunakan {{ req.usedAt | date: 'dd MMM yyyy HH:mm' }}</span>
                   }
                 </div>
 
@@ -146,7 +176,7 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
                       (click)="approve(req)"
                     >
                       <mat-icon>check</mat-icon>
-                      Setujui
+                      Setujui &amp; Terapkan
                     </button>
                   }
                 </div>
@@ -211,7 +241,7 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
         padding: 20px 22px;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 14px;
       }
       .req-head {
         display: flex;
@@ -296,10 +326,21 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
         color: var(--ink);
         line-height: 1.45;
       }
-      .admin-note {
-        margin: 0;
-        font-size: 0.78rem;
+      .admin-note-box {
+        font-size: 0.8rem;
         color: var(--ink-muted);
+        background: #f8fafc;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 8px 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .admin-note-box.rejected {
+        background: var(--error-bg);
+        border-color: var(--error-border);
+        color: var(--error-text);
       }
       .req-footer {
         display: flex;
@@ -374,6 +415,7 @@ const STATUS_LABELS: Record<EditRequestStatus, string> = {
 })
 export class ApprovalRequestsComponent implements OnInit {
   private editReqSvc = inject(EditRequestService);
+  private loanSvc = inject(LoanService);
   private auth = inject(AuthService);
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
@@ -386,7 +428,6 @@ export class ApprovalRequestsComponent implements OnInit {
   readonly filterOptions: { value: RequestFilter; label: string }[] = [
     { value: 'PENDING', label: 'Menunggu' },
     { value: 'APPROVED', label: 'Disetujui' },
-    { value: 'USED', label: 'Sudah Dipakai' },
     { value: 'REJECTED', label: 'Ditolak' },
     { value: 'ALL', label: 'Semua' },
   ];
@@ -418,7 +459,7 @@ export class ApprovalRequestsComponent implements OnInit {
       this.requests.set(list);
       await this.editReqSvc.refreshPendingCount();
     } catch (err: unknown) {
-      this.snack.open(errorMessage(err, 'Gagal memuat permintaan.'), 'OK', { duration: 4000 });
+      this.snack.open(errorMessage(err, 'Gagal memuat daftar perubahan.'), 'OK', { duration: 4000 });
     } finally {
       this.loading.set(false);
     }
@@ -432,11 +473,11 @@ export class ApprovalRequestsComponent implements OnInit {
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
           width: '440px',
           data: {
-            title: `Setujui Edit ${req.numberLoan}`,
-            message: `User ${req.requestedByName} akan diizinkan mengedit / memindahkan laci berkas CIF ${req.cif} sebanyak 1 kali simpan perubahan.`,
+            title: `Setujui Perubahan ${req.numberLoan}`,
+            message: `Seluruh perubahan dari ${req.requestedByName} pada berkas CIF ${req.cif} akan langsung diterapkan ke data arsip.`,
             reasonLabel: 'Catatan admin (opsional)',
-            reasonPlaceholder: 'Mis. Disetujui untuk koreksi nomor SK',
-            confirmLabel: 'Setujui Permintaan',
+            reasonPlaceholder: 'Mis. Sudah diverifikasi sesuai berkas fisik',
+            confirmLabel: 'Setujui & Terapkan',
             icon: 'check_circle',
           },
         })
@@ -446,11 +487,19 @@ export class ApprovalRequestsComponent implements OnInit {
 
     this.busy.set(true);
     try {
-      await this.editReqSvc.approveRequest(req.id, admin.username, result.reason);
+      if (req.afterPayload) {
+        await this.loanSvc.updateLoan(req.loanId, {
+          ...req.afterPayload,
+          namaCustomer: req.afterPayload.namaCustomer || undefined,
+        });
+      }
+      await this.editReqSvc.markApproved(req.id, admin.username, result.reason);
       await this.refresh();
-      this.snack.open(`Permintaan edit ${req.numberLoan} disetujui.`, 'OK', { duration: 3000 });
+      this.snack.open(`Perubahan ${req.numberLoan} disetujui dan telah diterapkan.`, 'OK', {
+        duration: 3500,
+      });
     } catch (err: unknown) {
-      this.snack.open(errorMessage(err, 'Gagal menyetujui permintaan.'), 'OK', { duration: 4000 });
+      this.snack.open(errorMessage(err, 'Gagal menerapkan perubahan.'), 'OK', { duration: 4500 });
     } finally {
       this.busy.set(false);
     }
@@ -462,28 +511,31 @@ export class ApprovalRequestsComponent implements OnInit {
     const result = await firstValueFrom(
       this.dialog
         .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
-          width: '440px',
+          width: '460px',
           data: {
-            title: `Tolak Edit ${req.numberLoan}`,
-            message: `Permintaan dari ${req.requestedByName} untuk CIF ${req.cif} akan ditolak.`,
-            reasonLabel: 'Alasan penolakan (opsional)',
-            reasonPlaceholder: 'Mis. Alasan perubahan kurang jelas',
-            confirmLabel: 'Tolak Permintaan',
+            title: `Tolak Perubahan ${req.numberLoan}`,
+            message: `Perubahan dari ${req.requestedByName} untuk CIF ${req.cif} akan ditolak dan tidak diterapkan. Berikan catatan agar user dapat memperbaikinya.`,
+            reasonLabel: 'Catatan perbaikan (wajib)',
+            reasonPlaceholder: 'Jelaskan bagian mana yang perlu diperbaiki oleh user',
+            confirmLabel: 'Tolak Perubahan',
             tone: 'warn',
             icon: 'block',
+            required: true,
           },
         })
         .afterClosed(),
     );
-    if (!result?.confirmed) return;
+    if (!result?.confirmed || !result.reason?.trim()) return;
 
     this.busy.set(true);
     try {
       await this.editReqSvc.rejectRequest(req.id, admin.username, result.reason);
       await this.refresh();
-      this.snack.open(`Permintaan edit ${req.numberLoan} ditolak.`, 'OK', { duration: 3000 });
+      this.snack.open(`Perubahan ${req.numberLoan} ditolak dengan catatan perbaikan.`, 'OK', {
+        duration: 3500,
+      });
     } catch (err: unknown) {
-      this.snack.open(errorMessage(err, 'Gagal menolak permintaan.'), 'OK', { duration: 4000 });
+      this.snack.open(errorMessage(err, 'Gagal menolak perubahan.'), 'OK', { duration: 4000 });
     } finally {
       this.busy.set(false);
     }

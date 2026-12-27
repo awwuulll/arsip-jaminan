@@ -1,15 +1,95 @@
 import { Injectable, signal } from '@angular/core';
 import { db } from '../db/app.db';
-import { EditRequest } from '../models';
+import {
+  EditChangeItem,
+  EditJaminanSnapshot,
+  EditLoanSnapshot,
+  EditRequest,
+} from '../models';
 
-export interface CreateEditRequestInput {
+export interface SubmitEditForApprovalInput {
   loanId: number;
-  cif: string;
-  numberLoan: string;
-  namaCustomer?: string;
   requestedBy: string;
   requestedByName: string;
-  reason: string;
+  before: EditLoanSnapshot;
+  after: EditLoanSnapshot;
+  reason?: string;
+}
+
+function formatRupiah(amount: number): string {
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(amount);
+  } catch {
+    return `Rp${amount}`;
+  }
+}
+
+function formatDateId(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+function formatJaminan(j: EditJaminanSnapshot): string {
+  return `${j.jenis} · ${j.nama} · No. ${j.nomor} · ${formatDateId(j.tanggalSk)} · ${j.jenisBerkas}`;
+}
+
+export function computeLoanDiff(
+  before: EditLoanSnapshot,
+  after: EditLoanSnapshot,
+): EditChangeItem[] {
+  const changes: EditChangeItem[] = [];
+  const pushIfChanged = (label: string, b: string, a: string) => {
+    if (b !== a) {
+      changes.push({ label, before: b || '-', after: a || '-' });
+    }
+  };
+
+  pushIfChanged('CIF', before.cif.trim(), after.cif.trim());
+  pushIfChanged('Nama Customer', before.namaCustomer.trim(), after.namaCustomer.trim());
+  pushIfChanged('Nomor Pinjaman', before.numberLoan.trim(), after.numberLoan.trim());
+  pushIfChanged('Nama Kreditur', before.namaKreditur.trim(), after.namaKreditur.trim());
+  pushIfChanged(
+    'Tanggal Perjanjian',
+    formatDateId(before.tanggalPerjanjianKredit),
+    formatDateId(after.tanggalPerjanjianKredit),
+  );
+  pushIfChanged(
+    'Nomor Perjanjian',
+    before.nomorPerjanjianKredit.trim(),
+    after.nomorPerjanjianKredit.trim(),
+  );
+  pushIfChanged('Plafon', formatRupiah(before.plafon), formatRupiah(after.plafon));
+  pushIfChanged('Lokasi Penyimpanan', before.slotKode ?? '-', after.slotKode ?? '-');
+
+  const maxJaminan = Math.max(before.jaminan.length, after.jaminan.length);
+  for (let i = 0; i < maxJaminan; i++) {
+    const bj = before.jaminan[i];
+    const aj = after.jaminan[i];
+    const bText = bj ? formatJaminan(bj) : '(tidak ada)';
+    const aText = aj ? formatJaminan(aj) : '(dihapus)';
+    if (bText !== aText) {
+      changes.push({
+        label: `Dokumen Jaminan #${i + 1}`,
+        before: bText,
+        after: aText,
+      });
+    }
+  }
+
+  return changes;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -44,9 +124,14 @@ export class EditRequestService {
     );
   }
 
+  async getPendingForLoan(loanId: number): Promise<EditRequest | null> {
+    const list = await db.editRequests.where('loanId').equals(loanId).toArray();
+    return list.find((r) => r.status === 'PENDING') ?? null;
+  }
+
   /**
    * Mengambil status permintaan edit paling relevan untuk sebuah pinjaman & user:
-   * prioritas APPROVED > PENDING > permintaan terbaru (REJECTED / USED).
+   * prioritas PENDING > permintaan terbaru (REJECTED / APPROVED).
    */
   async getLatestForLoanAndUser(
     loanId: number,
@@ -55,50 +140,51 @@ export class EditRequestService {
     const clean = username.trim().toLowerCase();
     const items = (await this.getByLoan(loanId)).filter((r) => r.requestedBy === clean);
     if (items.length === 0) return null;
-    const approved = items.find((r) => r.status === 'APPROVED');
-    if (approved) return approved;
     const pending = items.find((r) => r.status === 'PENDING');
     if (pending) return pending;
     return items[0];
   }
 
-  async hasApprovedRequest(loanId: number, username: string): Promise<EditRequest | null> {
-    const clean = username.trim().toLowerCase();
-    const items = await db.editRequests.where('loanId').equals(loanId).toArray();
-    return (
-      items.find((r) => r.requestedBy === clean && r.status === 'APPROVED') ?? null
-    );
-  }
-
-  async createRequest(input: CreateEditRequestInput): Promise<EditRequest> {
+  /**
+   * Menyimpan usulan perubahan edit/pindah laci dari user biasa untuk ditinjau Admin.
+   * Data pinjaman asli belum berubah sampai Admin menekan Setujui.
+   */
+  async submitEditForApproval(input: SubmitEditForApprovalInput): Promise<EditRequest> {
     const requestedBy = input.requestedBy.trim().toLowerCase();
-    const reason = input.reason.trim();
     if (!requestedBy) {
-      throw new Error('Pengguna pemohon tidak valid.');
+      throw new Error('Pengguna pengaju tidak valid.');
     }
-    if (!reason) {
-      throw new Error('Alasan pengajuan edit wajib diisi.');
+
+    const changes = computeLoanDiff(input.before, input.after);
+    if (changes.length === 0) {
+      throw new Error('Tidak ada perubahan data yang terdeteksi.');
     }
 
     const created = await db.transaction('rw', db.editRequests, async () => {
       const existing = await db.editRequests.where('loanId').equals(input.loanId).toArray();
-      const userExisting = existing.filter((r) => r.requestedBy === requestedBy);
-      if (userExisting.some((r) => r.status === 'PENDING')) {
-        throw new Error('Anda sudah memiliki pengajuan yang menunggu persetujuan admin.');
+      if (existing.some((r) => r.status === 'PENDING')) {
+        throw new Error(
+          'Berkas ini masih memiliki perubahan yang menunggu persetujuan Admin.',
+        );
       }
-      if (userExisting.some((r) => r.status === 'APPROVED')) {
-        throw new Error('Pengajuan edit Anda untuk berkas ini sudah disetujui.');
-      }
+
+      const reason =
+        input.reason?.trim() ||
+        input.after.reason?.trim() ||
+        `Mengubah ${changes.map((c) => c.label).join(', ')}`;
 
       const record: EditRequest = {
         loanId: input.loanId,
-        cif: input.cif,
-        numberLoan: input.numberLoan,
-        namaCustomer: input.namaCustomer,
+        cif: input.before.cif,
+        numberLoan: input.before.numberLoan,
+        namaCustomer: input.before.namaCustomer,
         requestedBy,
         requestedByName: input.requestedByName.trim() || requestedBy,
         reason,
         status: 'PENDING',
+        beforeSnapshot: input.before,
+        afterPayload: input.after,
+        changes,
         createdAt: new Date(),
       };
       const id = await db.editRequests.add(record);
@@ -109,7 +195,8 @@ export class EditRequestService {
     return created;
   }
 
-  async approveRequest(id: number, adminUsername: string, adminNote?: string): Promise<void> {
+  /** Menandai permintaan telah disetujui (dipanggil setelah perubahan berhasil diterapkan ke DB). */
+  async markApproved(id: number, adminUsername: string, adminNote?: string): Promise<void> {
     await db.transaction('rw', db.editRequests, async () => {
       const req = await db.editRequests.get(id);
       if (!req) throw new Error('Permintaan tidak ditemukan.');
@@ -126,7 +213,13 @@ export class EditRequestService {
     await this.refreshPendingCount();
   }
 
-  async rejectRequest(id: number, adminUsername: string, adminNote?: string): Promise<void> {
+  /** Menolak permintaan — catatan perbaikan WAJIB diisi oleh Admin. */
+  async rejectRequest(id: number, adminUsername: string, adminNote: string): Promise<void> {
+    const cleanNote = adminNote.trim();
+    if (!cleanNote) {
+      throw new Error('Catatan perbaikan wajib diisi saat menolak perubahan.');
+    }
+
     await db.transaction('rw', db.editRequests, async () => {
       const req = await db.editRequests.get(id);
       if (!req) throw new Error('Permintaan tidak ditemukan.');
@@ -137,32 +230,8 @@ export class EditRequestService {
         status: 'REJECTED',
         reviewedBy: adminUsername.trim().toLowerCase(),
         reviewedAt: new Date(),
-        adminNote: adminNote?.trim() || undefined,
+        adminNote: cleanNote,
       });
-    });
-    await this.refreshPendingCount();
-  }
-
-  /**
-   * Menandai izin edit yang sudah disetujui menjadi USED setelah user menyimpan perubahan.
-   * Setelah itu, user harus mengajukan ulang dan disetujui admin lagi untuk mengedit kembali.
-   */
-  async consumeApprovedRequest(loanId: number, username: string): Promise<void> {
-    const clean = username.trim().toLowerCase();
-    await db.transaction('rw', db.editRequests, async () => {
-      const items = await db.editRequests.where('loanId').equals(loanId).toArray();
-      const approved = items.filter(
-        (r) => r.requestedBy === clean && r.status === 'APPROVED',
-      );
-      const now = new Date();
-      for (const req of approved) {
-        if (req.id !== undefined) {
-          await db.editRequests.update(req.id, {
-            status: 'USED',
-            usedAt: now,
-          });
-        }
-      }
     });
     await this.refreshPendingCount();
   }
