@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { db } from '../db/app.db';
 import { BACKUP_APP, BACKUP_VERSION, BackupCounts, BackupData, parseBackup } from './backup-format';
+import { XLSX_MIME_TYPE, serializeBackupXlsx } from './backup-xlsx';
 
 const LAST_BACKUP_KEY = 'arsip-jaminan:last-backup-at';
 
@@ -52,6 +53,18 @@ export class BackupService {
   async downloadBackup(prefix = 'arsip-jaminan'): Promise<BackupCounts> {
     const data = await this.snapshot();
     this.download(data, prefix);
+    this.rememberLastBackup(data.exportedAt);
+    return data.counts;
+  }
+
+  /** Unduh seluruh data sebagai file Excel (.xlsx) dan catat waktu backup terakhir. */
+  async downloadBackupXlsx(prefix = 'arsip-jaminan'): Promise<BackupCounts> {
+    const data = await this.snapshot();
+    const bytes = await serializeBackupXlsx(data);
+    this.downloadBlob(
+      new Blob([bytes as BlobPart], { type: XLSX_MIME_TYPE }),
+      `${prefix}-${this.stamp(new Date())}.xlsx`,
+    );
     this.rememberLastBackup(data.exportedAt);
     return data.counts;
   }
@@ -114,10 +127,14 @@ export class BackupService {
 
   private download(data: BackupData, prefix: string): void {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    this.downloadBlob(blob, `${prefix}-${this.stamp(new Date())}.json`);
+  }
+
+  private downloadBlob(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${prefix}-${this.stamp(new Date())}.json`;
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

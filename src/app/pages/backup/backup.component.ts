@@ -25,7 +25,7 @@ import { errorMessage } from '../../utils/error-message';
         <div>
           <h1 class="page-title">Backup &amp; Restore</h1>
           <p class="page-subtitle">
-            Ekspor seluruh arsip ke file JSON atau pulihkan database dari salinan cadangan.
+            Ekspor seluruh arsip ke file JSON atau XLSX, atau pulihkan database dari salinan cadangan JSON.
           </p>
         </div>
       </div>
@@ -71,11 +71,15 @@ import { errorMessage } from '../../utils/error-message';
           </div>
           <h2 class="section-title">Unduh backup</h2>
           <p class="panel-desc">
-            Seluruh CIF, pinjaman, jaminan, dan slot disimpan ke satu file JSON yang tervalidasi.
+            Pilih format <strong>JSON</strong> (bisa dipulihkan kembali lewat menu Restore) atau
+            <strong>XLSX</strong> (Excel, dengan sheet terpisah untuk arsip &amp; laporan).
           </p>
           <div class="panel-actions">
             <button matButton="filled" type="button" (click)="unduh()" [disabled]="busy()">
-              <mat-icon>download</mat-icon> Unduh backup
+              <mat-icon>download</mat-icon> Unduh JSON
+            </button>
+            <button matButton="outlined" type="button" (click)="unduhXlsx()" [disabled]="busy()">
+              <mat-icon>table_view</mat-icon> Unduh XLSX
             </button>
           </div>
           <p class="muted">Backup terakhir: {{ lastBackupLabel() }}</p>
@@ -175,6 +179,9 @@ import { errorMessage } from '../../utils/error-message';
         line-height: 1.5;
       }
       .panel-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
         margin-top: 4px;
       }
       .warn-outline {
@@ -219,7 +226,24 @@ export class BackupComponent implements OnInit {
       const counts = await this.backupSvc.downloadBackup();
       this.syncLastBackup();
       this.snack.open(
-        `Backup terunduh: ${counts.cif} CIF, ${counts.loans} pinjaman, ${counts.jaminan} jaminan.`,
+        `Backup JSON terunduh: ${counts.cif} CIF, ${counts.loans} pinjaman, ${counts.jaminan} jaminan.`,
+        'OK',
+        { duration: 4000 },
+      );
+    } catch (error: unknown) {
+      this.snack.open(errorMessage(error), 'OK', { duration: 5000 });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async unduhXlsx(): Promise<void> {
+    this.busy.set(true);
+    try {
+      const counts = await this.backupSvc.downloadBackupXlsx();
+      this.syncLastBackup();
+      this.snack.open(
+        `Backup XLSX terunduh: ${counts.cif} CIF, ${counts.loans} pinjaman, ${counts.jaminan} jaminan.`,
         'OK',
         { duration: 4000 },
       );

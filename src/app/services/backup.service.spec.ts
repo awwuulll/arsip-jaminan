@@ -1,5 +1,7 @@
+import * as XLSX from 'xlsx';
 import { db } from '../db/app.db';
 import { BackupService } from './backup.service';
+import { serializeBackupXlsx } from './backup-xlsx';
 import { LoanService } from './loan.service';
 import { SlotService } from './slot.service';
 
@@ -60,5 +62,39 @@ describe('BackupService', () => {
     expect((await db.cif.get('C1'))?.nama).toBe('Siti Aminah');
     expect((await db.slots.get('A-1'))?.loanId).toBe(loanId);
     expect(await db.auditLogs.count()).toBe(1);
+  });
+
+  it('menghasilkan file XLSX dengan sheet lengkap untuk seluruh tabel arsip', async () => {
+    await slotSvc.seed('A', 1);
+    await loanSvc.createLoan({
+      cif: 'C2',
+      namaCustomer: 'Budi Santoso',
+      numberLoan: 'L-2',
+      namaKreditur: 'Bank B',
+      tanggalPerjanjianKredit: '2026-02-01T00:00:00.000Z',
+      nomorPerjanjianKredit: 'PK-2',
+      plafon: 10_000_000,
+      slotKode: 'A-1',
+      jaminan: [
+        {
+          jenis: 'SK 80',
+          nama: 'SK Budi',
+          nomor: 'SK-2',
+          tanggalSk: '2025-11-01T00:00:00.000Z',
+          jenisBerkas: 'ASLI',
+        },
+      ],
+    });
+
+    const snap = await backupSvc.snapshot();
+    const bytes = await serializeBackupXlsx(snap);
+    const wb = XLSX.read(bytes, { type: 'array' });
+
+    expect(wb.SheetNames).toEqual(['Ringkasan', 'CIF', 'Pinjaman', 'Jaminan', 'Slot', 'AuditLog']);
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['CIF'])).toHaveLength(1);
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['Pinjaman'])).toHaveLength(1);
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['Jaminan'])).toHaveLength(1);
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['Slot'])).toHaveLength(1);
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['AuditLog'])).toHaveLength(1);
   });
 });
