@@ -1,5 +1,5 @@
 import Dexie, { Table } from 'dexie';
-import { AuditLog, Cif, Loan, Jaminan, Slot } from '../models';
+import { AppUser, AuditLog, Cif, EditRequest, Jaminan, Loan, Slot } from '../models';
 
 export class AppDatabase extends Dexie {
   cif!: Table<Cif, string>;
@@ -7,6 +7,8 @@ export class AppDatabase extends Dexie {
   jaminan!: Table<Jaminan, number>;
   slots!: Table<Slot, string>;
   auditLogs!: Table<AuditLog, number>;
+  users!: Table<AppUser, number>;
+  editRequests!: Table<EditRequest, number>;
 
   constructor() {
     super('ArsipJaminanDB');
@@ -22,6 +24,15 @@ export class AppDatabase extends Dexie {
       jaminan: '++id, loanId, jenis, nomor',
       slots: 'kode, laci, rak, status, loanId',
       auditLogs: '++id, loanId, action, numberLoan, cif, createdAt',
+    });
+    this.version(3).stores({
+      cif: 'cif, nama',
+      loans: '++id, cif, numberLoan, status, slotKode',
+      jaminan: '++id, loanId, jenis, nomor',
+      slots: 'kode, laci, rak, status, loanId',
+      auditLogs: '++id, loanId, action, numberLoan, cif, createdAt',
+      users: '++id, &username, role, active',
+      editRequests: '++id, loanId, cif, requestedBy, status, createdAt',
     });
   }
 }

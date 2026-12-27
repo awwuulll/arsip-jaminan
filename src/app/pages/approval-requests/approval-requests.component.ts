@@ -1,0 +1,491 @@
+import { DatePipe } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import {
+  ReasonDialogComponent,
+  ReasonDialogResult,
+} from '../../components/reason-dialog/reason-dialog.component';
+import { EditRequest, EditRequestStatus } from '../../models';
+import { AuthService } from '../../services/auth.service';
+import { EditRequestService } from '../../services/edit-request.service';
+import { errorMessage } from '../../utils/error-message';
+
+type RequestFilter = 'ALL' | EditRequestStatus;
+
+const STATUS_LABELS: Record<EditRequestStatus, string> = {
+  PENDING: 'MENUNGGU',
+  APPROVED: 'DISETUJUI',
+  REJECTED: 'DITOLAK',
+  USED: 'SUDAH DIPAKAI',
+};
+
+@Component({
+  selector: 'app-approval-requests',
+  imports: [DatePipe, RouterLink, MatDialogModule, MatIconModule, MatSnackBarModule],
+  template: `
+    <div class="page-shell approvals-page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Persetujuan Edit &amp; Pindah Laci</h1>
+          <p class="page-subtitle">
+            Tinjau permintaan user biasa untuk mengedit atau memindahkan laci berkas. Setiap
+            persetujuan berlaku untuk <strong>1 kali simpan perubahan</strong>.
+          </p>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        @for (opt of filterOptions; track opt.value) {
+          <button
+            type="button"
+            class="filter-btn"
+            [class.active]="filter() === opt.value"
+            (click)="filter.set(opt.value)"
+          >
+            <span>{{ opt.label }}</span>
+            <span class="filter-count">{{ countByFilter(opt.value) }}</span>
+          </button>
+        }
+      </div>
+
+      @if (loading()) {
+        <div class="m3-card-elevated empty-state">
+          <p class="muted-text">Memuat permintaan persetujuan…</p>
+        </div>
+      } @else if (filteredRequests().length === 0) {
+        <div class="m3-card-elevated empty-state">
+          <span class="empty-icon">
+            <mat-icon>fact_check</mat-icon>
+          </span>
+          <h3>Tidak ada permintaan</h3>
+          <p>Belum ada permintaan edit / pindah laci untuk filter ini.</p>
+        </div>
+      } @else {
+        <div class="req-list">
+          @for (req of filteredRequests(); track req.id ?? req.createdAt) {
+            <article class="m3-card-elevated req-card">
+              <div class="req-head">
+                <div class="req-title-group">
+                  <div class="req-top-row">
+                    <a class="loan-link" [routerLink]="['/loans', req.loanId]">
+                      {{ req.numberLoan }}
+                    </a>
+                    <span class="cif-badge">CIF {{ req.cif }}</span>
+                    @if (req.namaCustomer && req.namaCustomer !== req.cif) {
+                      <span class="customer-name">{{ req.namaCustomer }}</span>
+                    }
+                  </div>
+                  <div class="req-meta">
+                    <span>
+                      Diajukan oleh <strong>{{ req.requestedByName }}</strong>
+                      (<code>{{ req.requestedBy }}</code>)
+                    </span>
+                    <span>·</span>
+                    <span>{{ req.createdAt | date: 'dd MMM yyyy HH:mm' }}</span>
+                  </div>
+                </div>
+
+                <span
+                  class="status-badge"
+                  [class.pending-badge]="req.status === 'PENDING'"
+                  [class.approved-badge]="req.status === 'APPROVED'"
+                  [class.rejected-badge]="req.status === 'REJECTED'"
+                  [class.neutral]="req.status === 'USED'"
+                >
+                  {{ statusLabel(req.status) }}
+                </span>
+              </div>
+
+              <div class="req-reason-box">
+                <span class="reason-label">Alasan Pengajuan:</span>
+                <p>{{ req.reason }}</p>
+              </div>
+
+              @if (req.adminNote) {
+                <p class="admin-note">
+                  <strong>Catatan Admin ({{ req.reviewedBy }}):</strong> {{ req.adminNote }}
+                </p>
+              }
+
+              <div class="req-footer">
+                <div class="req-timestamps">
+                  @if (req.reviewedAt) {
+                    <span>
+                      Ditinjau {{ req.reviewedAt | date: 'dd MMM yyyy HH:mm' }} oleh
+                      {{ req.reviewedBy }}
+                    </span>
+                  }
+                  @if (req.usedAt) {
+                    <span>· Digunakan {{ req.usedAt | date: 'dd MMM yyyy HH:mm' }}</span>
+                  }
+                </div>
+
+                <div class="req-actions">
+                  <a class="btn-outline" [routerLink]="['/loans', req.loanId]">
+                    <mat-icon>visibility</mat-icon>
+                    Lihat Berkas
+                  </a>
+                  @if (req.status === 'PENDING') {
+                    <button
+                      type="button"
+                      class="btn-reject"
+                      [disabled]="busy()"
+                      (click)="reject(req)"
+                    >
+                      <mat-icon>close</mat-icon>
+                      Tolak
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-approve"
+                      [disabled]="busy()"
+                      (click)="approve(req)"
+                    >
+                      <mat-icon>check</mat-icon>
+                      Setujui
+                    </button>
+                  }
+                </div>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    </div>
+  `,
+  styles: [
+    `
+      .approvals-page {
+        max-width: 1080px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .approvals-page .page-header {
+        margin-bottom: 0;
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .filter-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--ink-muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .filter-btn:hover {
+        background: #f8fafc;
+        color: var(--ink);
+      }
+      .filter-btn.active {
+        background: var(--accent-soft);
+        border-color: #bfdbfe;
+        color: var(--accent);
+      }
+      .filter-count {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.7rem;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.06);
+      }
+      .req-list {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .req-card {
+        padding: 20px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .req-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .req-top-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .loan-link {
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .loan-link:hover {
+        text-decoration: underline;
+      }
+      .cif-badge {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--ink-muted);
+        background: #f1f5f9;
+        border: 1px solid var(--border);
+        padding: 2px 8px;
+        border-radius: 4px;
+      }
+      .customer-name {
+        font-size: 0.84rem;
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .req-meta {
+        margin-top: 4px;
+        font-size: 0.78rem;
+        color: var(--ink-muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .req-meta code {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.74rem;
+      }
+      .status-badge.pending-badge {
+        background: var(--warning-bg);
+        color: var(--warning-text);
+        border: 1px solid var(--warning-border);
+      }
+      .status-badge.approved-badge {
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #a7f3d0;
+      }
+      .status-badge.rejected-badge {
+        background: var(--error-bg);
+        color: var(--error-text);
+        border: 1px solid var(--error-border);
+      }
+      .req-reason-box {
+        background: #f8fafc;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 14px;
+      }
+      .reason-label {
+        font-size: 0.7rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-light);
+      }
+      .req-reason-box p {
+        margin: 3px 0 0;
+        font-size: 0.84rem;
+        color: var(--ink);
+        line-height: 1.45;
+      }
+      .admin-note {
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--ink-muted);
+      }
+      .req-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+      }
+      .req-timestamps {
+        font-size: 0.75rem;
+        color: var(--ink-light);
+      }
+      .req-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .btn-outline,
+      .btn-reject,
+      .btn-approve {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 6px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .btn-outline mat-icon,
+      .btn-reject mat-icon,
+      .btn-approve mat-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+      }
+      .btn-outline {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--ink);
+      }
+      .btn-outline:hover {
+        background: #f8fafc;
+      }
+      .btn-reject {
+        background: var(--surface);
+        border: 1px solid var(--error-border);
+        color: var(--error-text);
+      }
+      .btn-reject:hover:not(:disabled) {
+        background: var(--error-bg);
+      }
+      .btn-approve {
+        background: var(--accent);
+        border: none;
+        color: #ffffff;
+      }
+      .btn-approve:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+      .btn-reject:disabled,
+      .btn-approve:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+    `,
+  ],
+})
+export class ApprovalRequestsComponent implements OnInit {
+  private editReqSvc = inject(EditRequestService);
+  private auth = inject(AuthService);
+  private dialog = inject(MatDialog);
+  private snack = inject(MatSnackBar);
+
+  requests = signal<EditRequest[]>([]);
+  filter = signal<RequestFilter>('PENDING');
+  loading = signal(true);
+  busy = signal(false);
+
+  readonly filterOptions: { value: RequestFilter; label: string }[] = [
+    { value: 'PENDING', label: 'Menunggu' },
+    { value: 'APPROVED', label: 'Disetujui' },
+    { value: 'USED', label: 'Sudah Dipakai' },
+    { value: 'REJECTED', label: 'Ditolak' },
+    { value: 'ALL', label: 'Semua' },
+  ];
+
+  filteredRequests = computed(() => {
+    const f = this.filter();
+    const list = this.requests();
+    if (f === 'ALL') return list;
+    return list.filter((r) => r.status === f);
+  });
+
+  async ngOnInit(): Promise<void> {
+    await this.refresh();
+  }
+
+  countByFilter(f: RequestFilter): number {
+    if (f === 'ALL') return this.requests().length;
+    return this.requests().filter((r) => r.status === f).length;
+  }
+
+  statusLabel(status: EditRequestStatus): string {
+    return STATUS_LABELS[status];
+  }
+
+  async refresh(): Promise<void> {
+    this.loading.set(true);
+    try {
+      const list = await this.editReqSvc.getAll();
+      this.requests.set(list);
+      await this.editReqSvc.refreshPendingCount();
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal memuat permintaan.'), 'OK', { duration: 4000 });
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async approve(req: EditRequest): Promise<void> {
+    const admin = this.auth.currentUser();
+    if (!admin || !req.id || this.busy()) return;
+    const result = await firstValueFrom(
+      this.dialog
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
+          data: {
+            title: `Setujui Edit ${req.numberLoan}`,
+            message: `User ${req.requestedByName} akan diizinkan mengedit / memindahkan laci berkas CIF ${req.cif} sebanyak 1 kali simpan perubahan.`,
+            reasonLabel: 'Catatan admin (opsional)',
+            reasonPlaceholder: 'Mis. Disetujui untuk koreksi nomor SK',
+            confirmLabel: 'Setujui Permintaan',
+            icon: 'check_circle',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!result?.confirmed) return;
+
+    this.busy.set(true);
+    try {
+      await this.editReqSvc.approveRequest(req.id, admin.username, result.reason);
+      await this.refresh();
+      this.snack.open(`Permintaan edit ${req.numberLoan} disetujui.`, 'OK', { duration: 3000 });
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal menyetujui permintaan.'), 'OK', { duration: 4000 });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async reject(req: EditRequest): Promise<void> {
+    const admin = this.auth.currentUser();
+    if (!admin || !req.id || this.busy()) return;
+    const result = await firstValueFrom(
+      this.dialog
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
+          data: {
+            title: `Tolak Edit ${req.numberLoan}`,
+            message: `Permintaan dari ${req.requestedByName} untuk CIF ${req.cif} akan ditolak.`,
+            reasonLabel: 'Alasan penolakan (opsional)',
+            reasonPlaceholder: 'Mis. Alasan perubahan kurang jelas',
+            confirmLabel: 'Tolak Permintaan',
+            tone: 'warn',
+            icon: 'block',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!result?.confirmed) return;
+
+    this.busy.set(true);
+    try {
+      await this.editReqSvc.rejectRequest(req.id, admin.username, result.reason);
+      await this.refresh();
+      this.snack.open(`Permintaan edit ${req.numberLoan} ditolak.`, 'OK', { duration: 3000 });
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal menolak permintaan.'), 'OK', { duration: 4000 });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

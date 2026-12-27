@@ -61,3 +61,35 @@ export interface AuditLog {
   reason?: string;
   createdAt: Date;
 }
+
+export type UserRole = 'ADMIN' | 'USER';
+
+export interface AppUser {
+  id?: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  passwordHash: string;
+  passwordSalt: string;
+  active: boolean;
+  createdAt: Date;
+}
+
+export type EditRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED';
+
+export interface EditRequest {
+  id?: number;
+  loanId: number;
+  cif: string;
+  numberLoan: string;
+  namaCustomer?: string;
+  requestedBy: string;
+  requestedByName: string;
+  reason: string;
+  status: EditRequestStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: Date;
+  usedAt?: Date;
+  createdAt: Date;
+}

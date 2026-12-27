@@ -12,8 +12,10 @@ import {
   ReasonDialogComponent,
   ReasonDialogResult,
 } from '../../components/reason-dialog/reason-dialog.component';
-import { AuditAction, AuditLog } from '../../models';
+import { AuditAction, AuditLog, EditRequest } from '../../models';
 import { AuditService } from '../../services/audit.service';
+import { AuthService } from '../../services/auth.service';
+import { EditRequestService } from '../../services/edit-request.service';
 import { LoanDetail, LoanService } from '../../services/loan.service';
 import { formatLaciLabel, resolveKabinet } from '../../services/slot.service';
 import { errorMessage } from '../../utils/error-message';
@@ -142,10 +144,22 @@ const ACTION_LABELS: Record<AuditAction, string> = {
                 <mat-icon>print</mat-icon>
                 Cetak Label
               </button>
-              <a matButton="outlined" [routerLink]="['/loans', d.loan.id, 'edit']">
-                <mat-icon>edit</mat-icon>
-                Edit / Pindah Laci
-              </a>
+              @if (canEditDirectly()) {
+                <a matButton="outlined" [routerLink]="['/loans', d.loan.id, 'edit']">
+                  <mat-icon>edit</mat-icon>
+                  Edit / Pindah Laci
+                </a>
+              } @else if (editRequest()?.status === 'PENDING') {
+                <button matButton="outlined" type="button" disabled>
+                  <mat-icon>hourglass_top</mat-icon>
+                  Menunggu Approval
+                </button>
+              } @else {
+                <button matButton="outlined" type="button" (click)="requestEdit(d)">
+                  <mat-icon>edit_note</mat-icon>
+                  Ajukan Izin Edit
+                </button>
+              }
               @if (d.loan.status === 'AKTIF') {
                 <button matButton="tonal" type="button" (click)="markLunas(d)">
                   <mat-icon>task_alt</mat-icon>
@@ -159,6 +173,60 @@ const ACTION_LABELS: Record<AuditAction, string> = {
             </div>
           </div>
         </section>
+
+        @if (!auth.isAdmin() && editRequest(); as req) {
+          @if (req.status === 'APPROVED') {
+            <div class="m3-callout approval-approved no-print">
+              <div class="m3-callout-body">
+                <mat-icon>check_circle</mat-icon>
+                <span>
+                  Izin edit disetujui oleh <strong>{{ req.reviewedBy }}</strong>. Anda dapat
+                  mengedit/memindahkan laci berkas ini <strong>1 kali simpan perubahan</strong>.
+                  @if (req.adminNote) {
+                    (Catatan: {{ req.adminNote }})
+                  }
+                </span>
+              </div>
+              <a matButton="filled" [routerLink]="['/loans', d.loan.id, 'edit']">
+                <mat-icon>edit</mat-icon>
+                Edit Sekarang
+              </a>
+            </div>
+          } @else if (req.status === 'PENDING') {
+            <div class="m3-callout no-print">
+              <div class="m3-callout-body">
+                <mat-icon>hourglass_top</mat-icon>
+                <span>
+                  Pengajuan izin edit/pindah laci Anda sedang
+                  <strong>menunggu persetujuan Admin</strong>. Alasan: "{{ req.reason }}"
+                </span>
+              </div>
+            </div>
+          } @else if (req.status === 'REJECTED') {
+            <div class="m3-callout error no-print">
+              <div class="m3-callout-body">
+                <mat-icon>block</mat-icon>
+                <span>
+                  Pengajuan edit sebelumnya ditolak oleh {{ req.reviewedBy }}.
+                  @if (req.adminNote) {
+                    Catatan: {{ req.adminNote }}.
+                  }
+                  Anda dapat mengajukan ulang bila diperlukan.
+                </span>
+              </div>
+            </div>
+          } @else if (req.status === 'USED') {
+            <div class="m3-callout approval-used no-print">
+              <div class="m3-callout-body">
+                <mat-icon>info_outline</mat-icon>
+                <span>
+                  Izin edit sebelumnya sudah digunakan saat menyimpan perubahan. Ajukan izin baru
+                  ke Admin jika perlu mengedit kembali.
+                </span>
+              </div>
+            </div>
+          }
+        }
 
         <div class="detail-grid no-print">
           <section class="m3-card-elevated section-card">
@@ -474,6 +542,22 @@ const ACTION_LABELS: Record<AuditAction, string> = {
         background: var(--mat-sys-error-container);
         color: var(--mat-sys-on-error-container);
       }
+      .approval-approved {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+        color: #065f46;
+      }
+      .approval-approved .m3-callout-body mat-icon {
+        color: #059669;
+      }
+      .approval-used {
+        background: #f8fafc;
+        border-color: var(--border);
+        color: var(--ink-muted);
+      }
+      .approval-used .m3-callout-body mat-icon {
+        color: var(--ink-muted);
+      }
       /* Styling label cetak */
       .print-label {
         border: 2px solid #000;
@@ -562,14 +646,21 @@ export class LoanDetailComponent implements OnInit {
   private router = inject(Router);
   private loanSvc = inject(LoanService);
   private auditSvc = inject(AuditService);
+  readonly auth = inject(AuthService);
+  private editReqSvc = inject(EditRequestService);
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
 
   detail = signal<LoanDetail | null>(null);
   logs = signal<AuditLog[]>([]);
+  editRequest = signal<EditRequest | null>(null);
   error = signal<string | null>(null);
   loading = signal(true);
   jaminanCols = ['jenis', 'nama', 'nomor', 'tanggalSk', 'jenisBerkas'];
+
+  canEditDirectly(): boolean {
+    return this.auth.isAdmin() || this.editRequest()?.status === 'APPROVED';
+  }
 
   ngOnInit(): void {
     this.route.paramMap.subscribe((params) => {
@@ -669,19 +760,68 @@ export class LoanDetailComponent implements OnInit {
     }
   }
 
+  async requestEdit(d: LoanDetail): Promise<void> {
+    const user = this.auth.currentUser();
+    if (!user || !d.loan.id) return;
+    const result = await firstValueFrom(
+      this.dialog
+        .open<ReasonDialogComponent, unknown, ReasonDialogResult>(ReasonDialogComponent, {
+          width: '440px',
+          data: {
+            title: 'Ajukan Izin Edit / Pindah Laci',
+            message: `Kirim permintaan ke Admin untuk mengedit atau memindahkan laci berkas CIF ${d.loan.cif} (${d.loan.numberLoan}).`,
+            reasonLabel: 'Alasan perubahan (wajib)',
+            reasonPlaceholder: 'Mis. Koreksi nomor SK atau pindah ke laci baru',
+            confirmLabel: 'Kirim Permintaan',
+            icon: 'edit_note',
+          },
+        })
+        .afterClosed(),
+    );
+    if (!result?.confirmed) return;
+    if (!result.reason?.trim()) {
+      this.snack.open('Alasan perubahan wajib diisi.', 'OK', { duration: 3500 });
+      return;
+    }
+
+    try {
+      const req = await this.editReqSvc.createRequest({
+        loanId: d.loan.id,
+        cif: d.loan.cif,
+        numberLoan: d.loan.numberLoan,
+        namaCustomer: d.cif?.nama,
+        requestedBy: user.username,
+        requestedByName: user.displayName,
+        reason: result.reason,
+      });
+      this.editRequest.set(req);
+      this.snack.open('Permintaan izin edit dikirim. Menunggu persetujuan Admin.', 'OK', {
+        duration: 4000,
+      });
+    } catch (err: unknown) {
+      this.snack.open(errorMessage(err, 'Gagal mengirim permintaan.'), 'OK', { duration: 4000 });
+    }
+  }
+
   private async load(id: number): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
     try {
-      const [detail, auditLogs] = await Promise.all([
+      const user = this.auth.currentUser();
+      const [detail, auditLogs, req] = await Promise.all([
         this.loanSvc.getDetail(id),
         this.auditSvc.getByLoan(id).catch(() => []),
+        user && user.role !== 'ADMIN'
+          ? this.editReqSvc.getLatestForLoanAndUser(id, user.username).catch(() => null)
+          : Promise.resolve(null),
       ]);
       this.detail.set(detail);
       this.logs.set(auditLogs);
+      this.editRequest.set(req);
     } catch (error: unknown) {
       this.detail.set(null);
       this.logs.set([]);
+      this.editRequest.set(null);
       this.error.set(errorMessage(error, 'Gagal memuat detail pinjaman.'));
     } finally {
       this.loading.set(false);

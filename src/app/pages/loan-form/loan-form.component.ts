@@ -16,7 +16,9 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { startWith } from 'rxjs';
 import { Cif, Jaminan, JenisBerkas, JenisJaminan, Slot, StatusLoan } from '../../models';
+import { AuthService } from '../../services/auth.service';
 import { CifService } from '../../services/cif.service';
+import { EditRequestService } from '../../services/edit-request.service';
 import { LoanService } from '../../services/loan.service';
 import {
   LaciSummary,
@@ -79,6 +81,8 @@ export class LoanFormComponent implements OnInit {
   private loanSvc = inject(LoanService);
   private slotSvc = inject(SlotService);
   private cifSvc = inject(CifService);
+  private auth = inject(AuthService);
+  private editReqSvc = inject(EditRequestService);
   private snack = inject(MatSnackBar);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
@@ -206,6 +210,19 @@ export class LoanFormComponent implements OnInit {
           this.snack.open('ID pinjaman tidak valid.', 'OK', { duration: 4000 });
           await this.router.navigate(['/loans']);
           return;
+        }
+        if (!this.auth.isAdmin()) {
+          const user = this.auth.currentUser();
+          const approved = user ? await this.editReqSvc.hasApprovedRequest(id, user.username) : null;
+          if (!approved) {
+            this.snack.open(
+              'Anda memerlukan persetujuan admin untuk mengedit berkas ini.',
+              'OK',
+              { duration: 4500 },
+            );
+            await this.router.navigate(['/loans', id]);
+            return;
+          }
         }
         await this.loadForEdit(id, slots);
         return;
@@ -402,17 +419,25 @@ export class LoanFormComponent implements OnInit {
           reason: v.reason?.trim() || undefined,
           jaminan,
         });
+        const currentUser = this.auth.currentUser();
+        if (currentUser && currentUser.role !== 'ADMIN') {
+          await this.editReqSvc.consumeApprovedRequest(editId, currentUser.username);
+        }
         const moved =
           this.editingStatus() === 'AKTIF' &&
           this.originalSlotKode() &&
           v.slotKode &&
           this.originalSlotKode() !== v.slotKode;
+        const suffix =
+          currentUser && currentUser.role !== 'ADMIN'
+            ? ' Untuk mengedit kembali, ajukan izin baru ke admin.'
+            : '';
         this.snack.open(
-          moved
+          (moved
             ? `Perubahan disimpan. Berkas dipindah ke ${v.slotKode}.`
-            : 'Perubahan berkas berhasil disimpan.',
+            : 'Perubahan berkas berhasil disimpan.') + suffix,
           'OK',
-          { duration: 3000 },
+          { duration: 4000 },
         );
         await this.router.navigate(['/loans', editId]);
       } else {

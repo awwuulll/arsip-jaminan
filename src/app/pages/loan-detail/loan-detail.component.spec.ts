@@ -7,6 +7,8 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { of } from 'rxjs';
 import { Jaminan, Loan, Slot } from '../../models';
 import { AuditService } from '../../services/audit.service';
+import { AuthService } from '../../services/auth.service';
+import { EditRequestService } from '../../services/edit-request.service';
 import { LoanService } from '../../services/loan.service';
 import { LoanDetailComponent } from './loan-detail.component';
 
@@ -63,6 +65,24 @@ async function create(getDetail: ReturnType<typeof vi.fn>, id = '7') {
               createdAt: new Date('2026-01-01T00:00:00.000Z'),
             },
           ]),
+        },
+      },
+      {
+        provide: AuthService,
+        useValue: {
+          currentUser: () => ({
+            userId: 1,
+            username: 'admin',
+            displayName: 'Super User',
+            role: 'ADMIN',
+          }),
+          isAdmin: () => true,
+        },
+      },
+      {
+        provide: EditRequestService,
+        useValue: {
+          getLatestForLoanAndUser: vi.fn(async () => null),
         },
       },
     ],

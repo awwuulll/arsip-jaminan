@@ -4,8 +4,10 @@ import { LOCALE_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
+import { AuthService } from '../../services/auth.service';
 import { BackupService } from '../../services/backup.service';
 import { DashboardService } from '../../services/dashboard.service';
+import { EditRequestService } from '../../services/edit-request.service';
 import { DashboardComponent } from './dashboard.component';
 
 registerLocaleData(localeId, 'id-ID');
@@ -70,6 +72,26 @@ describe('DashboardComponent', () => {
           provide: BackupService,
           useValue: {
             lastBackupAt: vi.fn(() => null),
+          },
+        },
+        {
+          provide: AuthService,
+          useValue: {
+            currentUser: () => ({
+              userId: 1,
+              username: 'admin',
+              displayName: 'Super User',
+              role: 'ADMIN',
+            }),
+            isAdmin: () => true,
+            countRegularUsers: vi.fn(async () => 2),
+          },
+        },
+        {
+          provide: EditRequestService,
+          useValue: {
+            refreshPendingCount: vi.fn(async () => 1),
+            getByUser: vi.fn(async () => []),
           },
         },
       ],
